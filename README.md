@@ -11,7 +11,7 @@ Telegram call channels post a token mint and thousands of people (and auto-tradi
 
 Built for the CoinGecko x Superteam **Long Tail** hackathon, AI Agents track.
 
-**Live:** https://call-vetter.sabirweb3.workers.dev · [scorecard](https://call-vetter.sabirweb3.workers.dev/scorecard.html) · example verdict with onchain proof: [a 30-second-old pump.fun token, abstained](https://call-vetter.sabirweb3.workers.dev/verdict.html?id=059aff47-864e-402f-a2b8-71d2748ad3dc) ([memo on Solana devnet](https://explorer.solana.com/tx/4LTtGfHxk4NP9vLBU3WZD4PqVsvvQHP1uFEqi8jbrt9foebkbS43UYMkYxPRCeJww3L8M2QYvk11oRQxw2fYbhmi?cluster=devnet))
+**Live:** https://vetter.agentakratos.com · [scorecard](https://vetter.agentakratos.com/scorecard.html) · example verdict with onchain proof: [a 30-second-old pump.fun token, abstained](https://vetter.agentakratos.com/verdict.html?id=059aff47-864e-402f-a2b8-71d2748ad3dc) ([memo on Solana devnet](https://explorer.solana.com/tx/4LTtGfHxk4NP9vLBU3WZD4PqVsvvQHP1uFEqi8jbrt9foebkbS43UYMkYxPRCeJww3L8M2QYvk11oRQxw2fYbhmi?cluster=devnet))
 
 ![A verdict: the numbers the agent cited, checked against CoinGecko, pre-registered on Solana](docs/verdict.jpg)
 

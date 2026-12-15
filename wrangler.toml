@@ -4,6 +4,12 @@ compatibility_date = "2026-12-01"
 compatibility_flags = ["nodejs_compat"]
 
 # Front end in public/ is served as static assets; /api/* and /mcp run the Worker first.
+
+# Served at vetter.agentakratos.com (a Cloudflare custom domain); the workers.dev address keeps working too.
+workers_dev = true
+preview_urls = true
+routes = [{ pattern = "vetter.agentakratos.com", custom_domain = true }]
+
 [assets]
 directory = "./public"
 binding = "ASSETS"
