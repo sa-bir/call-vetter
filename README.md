@@ -1,6 +1,6 @@
 # Call Vetter by Akratos
 
-**An AI agent that vets Solana token "calls" with CoinGecko onchain data, says when it doesn't know, and writes each verdict to Solana before the outcome is known, so its track record can't be edited.**
+**An AI agent that vets Solana token "calls" with CoinGecko onchain data, says when it doesn't know, and pre-registers its verdicts on Solana before the outcome is known. Only verdicts with a confirmed memo are listed and scored, so its track record can't be edited.**
 
 Telegram call channels post a token mint and thousands of people (and auto-trading bots) buy within seconds. Most calls are noise, some are rugs, and every channel claims a great hit rate. Call Vetter gives a second opinion in about 30 seconds:
 
@@ -63,7 +63,7 @@ Built for the CoinGecko x Superteam **Long Tail** hackathon, AI Agents track.
                         and a re-check of memos sent but not yet confirmed
 ```
 
-The front end streams the agent's work as it happens (NDJSON): you see each CoinGecko call, the endpoint, the headline numbers it returned and how long it took. The verdict itself is sent only after the memo attempt has finished (the `verdict` event comes after `registering`, and nothing before it carries the decision). Nothing is hidden behind "the AI says so".
+The front end streams the agent's work as it happens (NDJSON): you see each CoinGecko call, the endpoint, the headline numbers it returned and how long it took. The verdict and the agent's own notes (the `thinking` events, which may state the decision in words) are sent only after the memo attempt has finished: both come after `registering`, and nothing before it carries the decision. Nothing is hidden behind "the AI says so".
 
 ### What the code checks about the numbers
 
@@ -174,7 +174,7 @@ Requirements: Node 20.18+, a Cloudflare account (free plan is fine), an Anthropi
 ```bash
 git clone <this repo> call-vetter && cd call-vetter
 npm install
-npm test                      # 97 offline tests, recorded CoinGecko fixtures, scripted model, SQLite (sql.js)
+npm test                      # 98 offline tests, recorded CoinGecko fixtures, scripted model, SQLite (sql.js)
 
 # 1. Database
 npx wrangler login
@@ -213,7 +213,7 @@ The agent runs on the Anthropic Messages API with tool use (`@anthropic-ai/sdk`)
 
 | Method | Path | |
 |---|---|---|
-| `POST` | `/api/vet` | Body `{"mint": "...", "channel": "optional", "called_at": "optional ISO time"}`. Returns the verdict JSON. With `?stream=1` or `Accept: application/x-ndjson`, streams events (`start`, `tool_call`, `tool_result`, `thinking`, `registering`, then `verdict` and `registered`, or `error`). `404` with `"unknown_token": true` when CoinGecko has no record of the mint (nothing is run or stored); `429` over a limit. |
+| `POST` | `/api/vet` | Body `{"mint": "...", "channel": "optional", "called_at": "optional ISO time"}`. Returns the verdict JSON. With `?stream=1` or `Accept: application/x-ndjson`, streams events (`start`, `tool_call`, `tool_result`, `registering`, then `thinking` (the agent's notes), `verdict` and `registered`, or `error`). `404` with `"unknown_token": true` when CoinGecko has no record of the mint (nothing is run or stored); `429` over a limit. |
 | `GET` | `/api/verdicts?limit=50&source=auto` | Track record of one source, `auto` (the default) or `user`: only verdicts with a confirmed memo, with `h1` and `h24` snapshots and outcomes (`score` is the 24h one), `now`, the summary, and `not_listed` (verdicts of that source without a confirmed memo). `channel` is the list an auto pick came from, `null` for user verdicts. |
 | `GET` | `/api/verdicts/{id}` | One verdict, pre-registered or not, with `record_json` (exactly what was hashed), `hash`, `memo`, `signature`, `registration` (`confirmed`, `unconfirmed` or `none`), `pre_registered`, `memo_error`, and the data steps with the tool outputs (`steps[].facts`). |
 | `GET` | `/api/fresh` | The newest Solana pool's token from CoinGecko `new_pools`. |
@@ -249,7 +249,7 @@ Limits on starting a vet (each is a paid model run):
 - `VET_RATE_LIMIT_PER_HOUR` (10) vets per IP address per clock hour, and `USER_VETS_PER_DAY` (60) user vets per UTC day for all addresses together. Both counters are a single atomic SQL statement, so parallel requests cannot slip past them. A request counts against the hourly limit even if it is then refused.
 - The mint must exist on CoinGecko: one cached call is made before any model call, and an unknown mint gets `404` "unknown token".
 - The `channel` text is given to the model as untrusted context and is not stored or shown anywhere.
-- Browsers: `POST /api/vet` and `/mcp` answer only to this site's own pages. A request with an `Origin` header from another site gets `403` unless that origin is listed in `ALLOWED_ORIGINS`. Requests without an `Origin` header (curl, a bot, MCP clients) are not affected. The read-only `GET` endpoints are open to any origin.
+- Browsers: only this site's own pages may start a vet. `POST /api/vet` with an `Origin` header from another site gets `403`, and an MCP `vet_call` from such a page returns a tool error, unless that origin is listed in `ALLOWED_ORIGINS`. The rest of `/mcp` (listing tools, `get_verdict`, `list_verdicts`) is open to any origin, so a browser-based MCP client can connect and read. Requests without an `Origin` header (curl, a bot, server-side MCP clients) are not affected. The read-only `GET` endpoints are open to any origin.
 - Callers with `Authorization: Bearer <VET_API_TOKEN>` skip the per-IP limit and the daily cap.
 
 Akratos integration (planned, not in this repo): when a picked caller posts a mint, the bot calls `/api/vet` in parallel with nothing on the auto-buy path, and shows the verdict on the trade card; users can then choose to skip `avoid` calls. MCP clients (Claude, ChatGPT and others) can add `https://<host>/mcp` as a connector.
@@ -279,13 +279,13 @@ test/               vitest suites + CoinGecko fixtures recorded with curl (test/
 
 ## Tests
 
-`npm test` runs offline (97 tests): CoinGecko responses recorded with curl on 2026-12-15 (BONK, a pump.fun token minutes after launch, trending and new pools, a 404), a scripted stand-in for the Claude API, and a fake Solana RPC. The D1 queries run on SQLite (sql.js) with the real migrations applied. They cover:
+`npm test` runs offline (98 tests): CoinGecko responses recorded with curl on 2026-12-15 (BONK, a pump.fun token minutes after launch, trending and new pools, a 404), a scripted stand-in for the Claude API, and a fake Solana RPC. The D1 queries run on SQLite (sql.js) with the real migrations applied. They cover:
 
 - the fact extraction and the agent loop (tool order, results returned in one message, retry on an invalid verdict, abstain on no verdict, bad tool arguments, the turn and data-call caps);
 - the number checks (1 % relative with no absolute floor, invented micro-cap prices rejected on the recorded fixtures, the source tool, figures in free text, the confidence cut) and the pass guards (no pass without the token and security data);
 - the memo hash, the signed transaction's layout, bounded polling, a polling error that keeps the signature, the later re-check;
-- the Worker flow end to end: the memo hash equals the stored record's hash, the verdict event comes after the memo step, a failed or unconfirmed memo keeps the verdict off the list, the tool data hash, no stored channel text, the model name;
-- the limits: 40 parallel vets from one address (exactly 10 reach the model), 40 from different addresses against the daily cap, an unknown token (no model call, nothing stored), an MCP batch of 40 `vet_call`s (refused), foreign browser origins;
+- the Worker flow end to end: the memo hash equals the stored record's hash, the verdict event and the agent's notes come after the memo step, a failed or unconfirmed memo keeps the verdict off the list, the tool data hash, no stored channel text, the model name;
+- the limits: 40 parallel vets from one address (exactly 10 reach the model), 40 from different addresses against the daily cap, an unknown token (no model call, nothing stored), an MCP batch of 40 `vet_call`s (refused), foreign browser origins (no vet from another site's page, MCP reads allowed);
 - the auto vet: selection (pool lists recorded from GeckoTerminal at 05:29 UTC on 2026-12-15: age and activity filters, majors and already-vetted tokens skipped), one vet per run whatever the setting, alternation, the subrequest budget with the memo's reserve (a run that takes all 8 turns and 8 data calls still confirms its memo), 14 days of slots with no slot skipped by the daily cap;
 - snapshots (due, missed, a first miss confirmed or reversed by the second read, a 404 treated as a failed read, write-once, batches of 30) and the scoring and summary (the two tabs, one scored verdict per token, tokens already under $1k, no rate under 5).
 

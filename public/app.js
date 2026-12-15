@@ -21,7 +21,7 @@ function onEvent(e) {
   else if (e.type === "tool_call") addStep(e.id, "run", e.tool, "", Object.keys(e.input || {}).length ? JSON.stringify(e.input) : "");
   else if (e.type === "tool_result") addStep(e.id, e.ok ? "ok" : "err", e.tool, "/onchain" + e.endpoint, e.headline, e.ms);
   else if (e.type === "registering") addStep("reg", "run", "solana memo", "", "the agent has decided; writing the verdict's hash to Solana devnet before showing it…");
-  // The server sends the verdict only after the memo attempt has finished.
+  // The server sends the agent's notes and the verdict only after the memo attempt has finished.
   else if (e.type === "verdict") addStep("v", "ok", "submit_verdict", "", `${e.verdict.decision} @ ${e.verdict.confidence.toFixed(2)}${e.verdict.adjustments.length ? " (adjusted by code checks)" : ""}`);
   else if (e.type === "registered") {
     if (items.has("reg"))

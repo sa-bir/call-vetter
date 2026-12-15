@@ -8,13 +8,13 @@
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://call-vetter.sabirweb3.workers.dev/">
 <meta property="og:title" content="Call Vetter: an AI agent that can say “I don't know”">
-<meta property="og:description" content="Vets a Solana token call with CoinGecko onchain data, checks the numbers it cites against that data, and writes each verdict to Solana before the outcome is known.">
+<meta property="og:description" content="Vets a Solana token call with CoinGecko onchain data, checks the numbers it cites against that data, and pre-registers its verdicts on Solana before the outcome is known; only those with a confirmed memo are scored.">
 <meta property="og:image" content="https://call-vetter.sabirweb3.workers.dev/og.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Call Vetter: an AI agent that can say “I don't know”">
-<meta name="twitter:description" content="Vets a Solana token call with CoinGecko onchain data, checks the numbers it cites against that data, and writes each verdict to Solana before the outcome is known.">
+<meta name="twitter:description" content="Vets a Solana token call with CoinGecko onchain data, checks the numbers it cites against that data, and pre-registers its verdicts on Solana before the outcome is known; only those with a confirmed memo are scored.">
 <meta name="twitter:image" content="https://call-vetter.sabirweb3.workers.dev/og.jpg">
-<meta name="description" content="An AI agent that vets Solana token calls with CoinGecko onchain data, abstains when the data is thin, and writes each verdict to Solana before the outcome is known." />
+<meta name="description" content="An AI agent that vets Solana token calls with CoinGecko onchain data, abstains when the data is thin, and pre-registers its verdicts on Solana before the outcome is known; only those with a confirmed memo are scored." />
 <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
@@ -26,7 +26,7 @@
   </header>
 
   <h1>Should you follow that call?</h1>
-  <p class="lede">Paste a Solana token mint from a call channel. An AI agent pulls liquidity, holders, authorities, order flow and candles from CoinGecko and gives one of four answers: <b>pass</b>, <b>watch</b>, <b>avoid</b>, or <b>abstain</b> when the data can't support a call. The verdict is written to Solana <i>before the outcome is known</i>, and you see it only after that memo attempt. Only verdicts with a memo are listed and scored on the <a href="/scorecard.html">scorecard</a>, so the track record can't be edited.</p>
+  <p class="lede">Paste a Solana token mint from a call channel. An AI agent pulls liquidity, holders, authorities, order flow and candles from CoinGecko and gives one of four answers: <b>pass</b>, <b>watch</b>, <b>avoid</b>, or <b>abstain</b> when the data can't support a call. The verdict is written to Solana <i>before the outcome is known</i>, and you see it, and the agent's own notes, only after that memo attempt. Only verdicts with a memo are listed and scored on the <a href="/scorecard.html">scorecard</a>, so the track record can't be edited.</p>
 
   <div class="card">
     <form class="vet" id="f">

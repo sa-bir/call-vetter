@@ -112,6 +112,8 @@ export async function handleMcp(request: Request, env: Env, _ctx: ExecutionConte
     request,
     {
     async vet(args, req) {
+      // A page on another site may list tools and read verdicts, but may not start a vet.
+      if (!idx.originAllowed(req, env)) throw new Error(idx.CROSS_ORIGIN_REFUSED());
       const v = idx.validateVetRequest(args);
       if (typeof v === "string") throw new Error(v);
       return idx.vetWithLimits(env, v, req);
@@ -123,6 +125,6 @@ export async function handleMcp(request: Request, env: Env, _ctx: ExecutionConte
     },
       listVerdicts: (limit, source) => idx.listVerdicts(env, limit, idx.parseSourceFilter(source)),
     },
-    idx.corsFor(request, env),
+    { "access-control-allow-origin": "*" },
   );
 }

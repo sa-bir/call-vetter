@@ -47,4 +47,4 @@ enabled = true
 #   npx wrangler secret put VETTER_SOLANA_SECRET_KEY
 #   npx wrangler secret put SOLANA_RPC_URL             (required: a devnet RPC that serves Cloudflare, e.g. https://devnet.helius-rpc.com/?api-key=...; the default api.devnet.solana.com refuses Workers, and then no verdict gets a memo)
 #   npx wrangler secret put VET_API_TOKEN              (optional: lets the bot skip the per-IP limit and the daily user cap)
-# Optional var: ALLOWED_ORIGINS = "https://example.com"  (other sites whose pages may POST /api/vet and /mcp; default none)
+# Optional var: ALLOWED_ORIGINS = "https://example.com"  (other sites whose pages may start a vet through POST /api/vet or MCP vet_call; default none)

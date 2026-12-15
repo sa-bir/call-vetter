@@ -84,6 +84,26 @@ describe("vet", () => {
     expect(events[types.indexOf("registering")]).toEqual({ type: "registering" });
   });
 
+  it("holds the model's own notes back until after the memo attempt, like the verdict", async () => {
+    vi.stubGlobal("fetch", fixtureFetch());
+    const { db } = await sqlD1();
+    const env = { DB: db, VETTER_SOLANA_SECRET_KEY: await testSecret() } as unknown as Env;
+    const events: any[] = [];
+    const talky = scriptedModel([
+      [{ type: "text", text: "Looks like a rug already, leaning avoid." }, tu("a", "get_token"), tu("b", "get_token_security")],
+      [{ type: "text", text: "This is a watch, I will submit watch." }, tu("c", "submit_verdict", { decision: "watch", confidence: 0.58, key_risks: ["x"], key_positives: ["y"], numbers_used: [], rationale: "Mixed." })],
+    ]);
+    await vet(env, { mint: BONK }, (e) => void events.push(e), { create: talky.create });
+    const types = events.map((e) => e.type);
+    const reg = types.indexOf("registering");
+    // Tool calls stream live; both notes come after the memo attempt, in order, right before the verdict.
+    expect(types.slice(0, reg)).toEqual(expect.arrayContaining(["tool_call", "tool_result"]));
+    expect(types.slice(0, reg)).not.toContain("thinking");
+    expect(types.slice(reg)).toEqual(["registering", "thinking", "thinking", "verdict", "registered"]);
+    expect(events.filter((e) => e.type === "thinking").map((e) => e.text)).toEqual(["Looks like a rug already, leaning avoid.", "This is a watch, I will submit watch."]);
+    expect(JSON.stringify(events.slice(0, reg + 1))).not.toMatch(/"decision"|callvetter:v1|avoid|submit watch|Mixed\./);
+  });
+
   it("a verdict whose memo failed is stored and reachable by id, marked, and never on the track record", async () => {
     // The RPC refuses the send (what the public devnet RPC did to the first live run).
     const log: string[] = [];
@@ -372,22 +392,45 @@ describe("HTTP: limits on vets", () => {
     const { env } = await httpEnv();
     const foreign = { origin: "https://evil.example" };
     const own = { origin: "https://vetter.example" };
-    for (const path of ["/api/vet", "/mcp"]) {
-      const res = await worker.fetch(post(path, path === "/mcp" ? { jsonrpc: "2.0", id: 1, method: "tools/list" } : { mint: "nope" }, foreign), env, ctx);
-      expect(res.status).toBe(403);
-      expect(res.headers.get("access-control-allow-origin")).toBeNull();
-      const pre = await worker.fetch(new Request(`https://vetter.example${path}`, { method: "OPTIONS", headers: { ...foreign, "access-control-request-method": "POST" } }), env, ctx);
-      expect(pre.status).toBe(403);
-      expect(pre.headers.get("access-control-allow-origin")).toBeNull();
-    }
+    const res = await worker.fetch(post("/api/vet", { mint: "nope" }, foreign), env, ctx);
+    expect(res.status).toBe(403);
+    expect(res.headers.get("access-control-allow-origin")).toBeNull();
+    const pre = await worker.fetch(new Request("https://vetter.example/api/vet", { method: "OPTIONS", headers: { ...foreign, "access-control-request-method": "POST" } }), env, ctx);
+    expect(pre.status).toBe(403);
+    expect(pre.headers.get("access-control-allow-origin")).toBeNull();
+    // MCP from another site's page: listing tools and reading verdicts work, vet_call is refused before anything runs.
+    const log: string[] = [];
+    vi.stubGlobal("fetch", openFetch(log));
+    const mcpPre = await worker.fetch(new Request("https://vetter.example/mcp", { method: "OPTIONS", headers: { ...foreign, "access-control-request-method": "POST" } }), env, ctx);
+    expect(mcpPre.status).toBe(204);
+    const mcp = await worker.fetch(
+      post(
+        "/mcp",
+        [
+          { jsonrpc: "2.0", id: 1, method: "tools/list" },
+          { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "list_verdicts", arguments: {} } },
+          { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "vet_call", arguments: { mint: BONK } } },
+        ],
+        foreign,
+      ),
+      env,
+      ctx,
+    );
+    expect(mcp.status).toBe(200);
+    expect(mcp.headers.get("access-control-allow-origin")).toBe("*");
+    const [list, read, start]: any[] = await mcp.json();
+    expect(list.result.tools).toHaveLength(MCP_TOOLS.length);
+    expect(read.result.isError).toBeUndefined();
+    expect(start.result).toMatchObject({ isError: true, content: [{ text: "cross-origin requests may not start a vet" }] });
+    expect(log).toEqual([]); // no CoinGecko call, no model call
     // Same origin (the site's own page): handled, and never answered with "*".
     const mine = await worker.fetch(post("/api/vet", { mint: "nope" }, own), env, ctx);
     expect(mine.status).toBe(400);
     expect(mine.headers.get("access-control-allow-origin")).toBe("https://vetter.example");
-    // No Origin header (curl, the bot, an MCP client): handled, no CORS header needed.
+    // No Origin header (curl, the bot, an MCP client): handled, the origin rule does not apply.
     const tool = await worker.fetch(post("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" }), env, ctx);
     expect(tool.status).toBe(200);
-    expect(tool.headers.get("access-control-allow-origin")).toBeNull();
+    expect(tool.headers.get("access-control-allow-origin")).toBe("*");
     // Read-only endpoints stay open to any origin.
     const get = await worker.fetch(new Request("https://vetter.example/api/verdicts", { headers: foreign }), env, ctx);
     expect(get.status).toBe(200);

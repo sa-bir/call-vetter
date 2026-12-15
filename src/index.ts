@@ -39,7 +39,7 @@ export interface Env {
 }
 
 type Headers_ = Record<string, string>;
-/** Read-only GET endpoints are open to any origin. The two that spend money (POST /api/vet, /mcp) are not: see corsFor. */
+/** Read-only GET endpoints and the read-only MCP tools are open to any origin. What starts a vet (POST /api/vet, MCP vet_call) is not: see originAllowed. */
 const PUBLIC_CORS: Headers_ = { "access-control-allow-origin": "*" };
 const json = (x: unknown, status = 200, cors: Headers_ = PUBLIC_CORS) =>
   new Response(JSON.stringify(x), { status, headers: { "content-type": "application/json; charset=utf-8", ...cors } });
@@ -61,13 +61,13 @@ export function originAllowed(request: Request, env: Pick<Env, "ALLOWED_ORIGINS"
     .includes(origin);
 }
 
-/** CORS headers for the vet endpoints: the caller's own origin when it is allowed, nothing otherwise. */
+/** CORS headers for POST /api/vet: the caller's own origin when it is allowed, nothing otherwise. */
 export function corsFor(request: Request, env: Pick<Env, "ALLOWED_ORIGINS">): Headers_ {
   const origin = request.headers.get("origin");
   return origin && originAllowed(request, env) ? { "access-control-allow-origin": origin, vary: "origin" } : {};
 }
 
-const VET_PATHS = new Set(["/api/vet", "/mcp"]);
+export const CROSS_ORIGIN_REFUSED = () => "cross-origin requests may not start a vet";
 
 // Two layers: an in-isolate map (always works) and the Cache API (shared per colo;
 // a no-op on *.workers.dev, so the map is what saves the Demo rate limit there).
@@ -251,7 +251,8 @@ export interface VetOptions {
 
 /**
  * Check the token exists, run the agent, send the memo, store, and only then publish the verdict.
- * Events stream to `emit`; the "verdict" event is held back until the memo attempt has finished.
+ * Events stream to `emit`. The "verdict" event and the model's own notes ("thinking" events, which
+ * may state the decision in words) are held back until the memo attempt has finished.
  */
 export async function vet(env: Env, req: VetRequest, emit: (e: AgentEvent | Record<string, unknown>) => Promise<void> | void, opts: VetOptions = {}): Promise<VetResponse> {
   if (!env.ANTHROPIC_API_KEY && !opts.create) throw new HttpError(502, "ANTHROPIC_API_KEY is not set");
@@ -262,14 +263,15 @@ export async function vet(env: Env, req: VetRequest, emit: (e: AgentEvent | Reco
   const create: CreateMessage =
     opts.create ||
     ((p) => new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 1, fetch: budget.fetch as any }).beta.messages.create(p as any) as any);
-  let verdictEvent: AgentEvent | null = null;
+  const held: AgentEvent[] = [];
   const result = await runAgent(
     create,
     cg,
     { mint: req.mint, channel: req.channel, calledAt: req.called_at },
     { model: model(env), effort: env.ANTHROPIC_EFFORT || "medium", useFallbacks: env.ANTHROPIC_FALLBACKS !== "off" },
     (e) => {
-      if (e.type === "verdict") verdictEvent = e;
+      // Tool calls and their results go out live. Anything the model wrote itself waits for the memo.
+      if (e.type === "verdict" || e.type === "thinking") held.push(e);
       else return emit(e);
     },
   );
@@ -330,8 +332,8 @@ export async function vet(env: Env, req: VetRequest, emit: (e: AgentEvent | Reco
     .run();
   const registration = registrationOf({ signature, memo_error: memoError });
   const out: VetResponse = { id, mint: record.mint, symbol: record.symbol, verdict: record, hash, memo, signature, explorer_url: explorer, memo_error: memoError, registration, pre_registered: registration === "confirmed" };
-  // Only now, after the memo attempt, does the verdict leave the Worker.
-  if (verdictEvent) await emit(verdictEvent);
+  // Only now, after the memo attempt, do the model's notes and the verdict leave the Worker (notes first, in order).
+  for (const e of held) await emit(e);
   await emit({ type: "registered", ...out });
   return out;
 }
@@ -626,9 +628,9 @@ export default {
     const url = new URL(request.url);
     const p = url.pathname;
     const allowHeaders = { "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "content-type, authorization, accept, mcp-session-id, mcp-protocol-version" };
-    if (VET_PATHS.has(p)) {
-      // The endpoints that start a vet: no cross-origin browser use (see originAllowed).
-      if (!originAllowed(request, env)) return json({ error: "cross-origin requests may not start a vet" }, 403, {});
+    if (p === "/api/vet") {
+      // Starts a vet: no cross-origin browser use (see originAllowed). On /mcp the same rule is applied to vet_call only.
+      if (!originAllowed(request, env)) return json({ error: CROSS_ORIGIN_REFUSED() }, 403, {});
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...corsFor(request, env), ...allowHeaders } });
     } else if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { ...PUBLIC_CORS, ...allowHeaders } });
     try {
