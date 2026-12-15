@@ -19,7 +19,6 @@ migrations_dir = "migrations"
 [vars]
 ANTHROPIC_MODEL = "claude-sonnet-5-5"
 ANTHROPIC_EFFORT = "medium"
-SOLANA_RPC_URL = "https://api.devnet.solana.com"
 VET_RATE_LIMIT_PER_HOUR = "10"
 VET_DEDUPE_MINUTES = "10"
 
@@ -30,4 +29,5 @@ enabled = true
 #   npx wrangler secret put ANTHROPIC_API_KEY
 #   npx wrangler secret put COINGECKO_API_KEY          (or COINGECKO_PRO_API_KEY)
 #   npx wrangler secret put VETTER_SOLANA_SECRET_KEY
+#   npx wrangler secret put SOLANA_RPC_URL             (a devnet RPC that serves Cloudflare, e.g. https://devnet.helius-rpc.com/?api-key=...; default api.devnet.solana.com refuses Workers)
 #   npx wrangler secret put VET_API_TOKEN              (optional: lets the bot skip the per-IP limit)
