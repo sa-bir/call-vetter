@@ -10,6 +10,8 @@ Telegram call channels post a token mint and thousands of people (and auto-tradi
 
 Built for the CoinGecko x Superteam **Long Tail** hackathon, AI Agents track.
 
+**Live:** https://call-vetter.sabirweb3.workers.dev · [scorecard](https://call-vetter.sabirweb3.workers.dev/scorecard.html) · example verdict with onchain proof: [a 30-second-old pump.fun token, abstained](https://call-vetter.sabirweb3.workers.dev/verdict.html?id=059aff47-864e-402f-a2b8-71d2748ad3dc) ([memo on Solana devnet](https://explorer.solana.com/tx/4LTtGfHxk4NP9vLBU3WZD4PqVsvvQHP1uFEqi8jbrt9foebkbS43UYMkYxPRCeJww3L8M2QYvk11oRQxw2fYbhmi?cluster=devnet))
+
 > Not financial advice. This is a risk screen with a public track record, and it can be wrong.
 
 ---
@@ -202,7 +204,7 @@ test/               vitest suites + CoinGecko fixtures recorded with curl (test/
 
 ## Limitations
 
-- **Not tried end to end with live keys yet.** The code paths are covered by offline tests; a real Claude run, a real CoinGecko Demo key and a funded devnet memo are the first things to check after deploy. The memo transaction was accepted by devnet's `simulateTransaction` (signature verified) and failed only because the test payer was unfunded.
+- **Tried end to end on 2026-12-15** with live Claude (claude-sonnet-5-5), a CoinGecko Demo key and devnet memos: BONK → pass 0.55 in about 10 s; a pump.fun token 30 s after its pool opened → abstain, memo confirmed one second later, and the in-browser verification passes. The public devnet RPC (api.devnet.solana.com) refuses Cloudflare Workers, so `SOLANA_RPC_URL` must point at an RPC provider's devnet endpoint.
 - The scorecard re-prices at "now", not at a fixed horizon; a 24h snapshot job would make scores comparable.
 - CoinGecko's onchain data lags the chain by seconds to minutes; a call vetted in its first minute may see no pool yet (the agent abstains).
 - Holder data is missing for many fresh tokens; the agent is told to treat missing data as missing, not as safe.
