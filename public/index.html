@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Call Vetter by Akratos</title>
+<meta name="description" content="An AI agent that vets Solana token calls with CoinGecko onchain data, abstains when the data is thin, and pre-registers every verdict on Solana." />
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="/">Call Vetter <span>by Akratos</span></a>
+    <nav><a href="/" class="on">Vet a call</a><a href="/scorecard.html">Scorecard</a></nav>
+  </header>
+
+  <h1>Should you follow that call?</h1>
+  <p class="lede">Paste a Solana token mint from a call channel. An AI agent pulls liquidity, holders, authorities, order flow and candles from CoinGecko, says <b>pass</b>, <b>watch</b>, <b>avoid</b> — or <b>abstain</b> when the data can't support a call — and writes the verdict to Solana <i>before</i> showing it, so its track record can't be edited.</p>
+
+  <div class="card">
+    <form class="vet" id="f">
+      <input class="mint" id="mint" placeholder="Token mint, e.g. DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" autocomplete="off" spellcheck="false" required />
+      <input id="channel" placeholder="Channel (optional)" maxlength="80" />
+      <button id="go">Vet call</button>
+    </form>
+    <div class="examples">Try:
+      <a href="#" data-mint="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263">BONK</a>
+      <a href="#" data-mint="EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm">WIF</a>
+      <a href="#" id="fresh">a pool launched minutes ago</a>
+    </div>
+  </div>
+
+  <div class="card hidden" id="stepsCard">
+    <h3>Agent is checking…</h3>
+    <ul class="steps" id="steps"></ul>
+  </div>
+
+  <div class="card verdict hidden" id="verdict"></div>
+  <p class="err" id="error"></p>
+
+  <footer>
+    Market data provided by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a> (onchain DEX API).
+    Verdicts are pre-registered on Solana devnet with the SPL Memo program.
+    Not financial advice: this is a risk screen with a public track record, and it can be wrong.
+  </footer>
+</div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

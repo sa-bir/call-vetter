@@ -28,6 +28,9 @@ const rec: VerdictRecord = {
   key_positives: [],
   numbers_used: [{ label: "liq", value: 1, source: "get_token" }],
   adjustments: [],
+  unverified_numbers: [],
+  model_decision: "watch",
+  model_confidence: 0.62,
   channel: null,
 };
 

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Verdict · Call Vetter by Akratos</title>
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="/">Call Vetter <span>by Akratos</span></a>
+    <nav><a href="/">Vet a call</a><a href="/scorecard.html">Scorecard</a></nav>
+  </header>
+  <div class="card verdict" id="card"></div>
+  <div class="card">
+    <h3>Verify it yourself</h3>
+    <ul class="steps" id="verify"></ul>
+    <p class="muted" style="font-size:13px;margin-bottom:0">Your browser hashes the stored record (SHA-256 of its canonical JSON), reads the memo transaction straight from Solana devnet, and checks that the memo carries the same hash and that the block time is not later than the verdict was shown.</p>
+  </div>
+  <div class="card"><h3>Data the agent pulled</h3><ul class="steps" id="steps"></ul></div>
+  <details class="card"><summary class="muted">Stored record (exactly what was hashed)</summary><pre class="mono" id="raw" style="white-space:pre-wrap"></pre></details>
+  <footer>Data provided by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a>. Not financial advice.</footer>
+</div>
+<script type="module">
+import { $, esc, verdictCard, chainBlock } from "/common.js";
+const id = new URLSearchParams(location.search).get("id");
+const r = await fetch(`/api/verdicts/${encodeURIComponent(id)}`).then((x) => x.json());
+if (r.error) { $("#card").textContent = r.error; throw new Error(r.error); }
+const v = r.verdict;
+$("#card").className = `card verdict ${v.decision}`;
+$("#card").innerHTML = verdictCard(v, { unverified: v.unverified_numbers, model_decision: v.model_decision, model_confidence: v.model_confidence }) + chainBlock(r) + `<p class="muted" style="font-size:13px">Made ${esc(new Date(v.created_at).toLocaleString())} · ${esc(v.model)} · data ${esc(v.data_source)}${v.channel ? " · channel " + esc(v.channel) : ""}</p>`;
+$("#raw").textContent = r.record_json;
+$("#steps").innerHTML = (r.steps || []).map((s) => `<li class="${s.ok ? "ok" : "err"}"><span class="dot"></span><div><div class="tool">${esc(s.tool)}</div><div class="ep">GET /onchain${esc(s.endpoint)}</div><div class="hl">${esc(s.headline)}</div></div><span class="ms">${s.ms} ms</span></li>`).join("");
+
+const out = $("#verify");
+const line = (ok, text) => out.insertAdjacentHTML("beforeend", `<li class="${ok === null ? "note" : ok ? "ok" : "err"}"><span class="dot"></span><div class="hl">${text}</div><span></span></li>`);
+const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(r.record_json));
+const hash = [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+line(hash === r.hash, `SHA-256 of the record: <span class="mono">${hash}</span>`);
+const memoHash = (r.memo.match(/h=([0-9a-f]{64})/) || [])[1];
+line(memoHash === hash, `Memo commits to the same hash`);
+if (!r.signature) line(false, "No memo transaction was sent for this verdict.");
+else {
+  try {
+    const rpc = r.explorer_url.includes("cluster=devnet") ? "https://api.devnet.solana.com" : r.explorer_url.includes("cluster=testnet") ? "https://api.testnet.solana.com" : "https://api.mainnet-beta.solana.com";
+    const tx = await fetch(rpc, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getTransaction", params: [r.signature, { encoding: "json", maxSupportedTransactionVersion: 0, commitment: "confirmed" }] }) }).then((x) => x.json());
+    const t = tx.result;
+    if (!t) line(false, "Transaction not found on the cluster (yet).");
+    else {
+      const logs = (t.meta?.logMessages || []).join("\n");
+      line(logs.includes(r.memo), `Onchain memo text matches the stored memo`);
+      const bt = t.blockTime * 1000, made = Date.parse(v.created_at);
+      line(bt >= made - 5000 && bt - made < 120000, `Block time ${new Date(bt).toISOString()} (verdict made ${v.created_at})`);
+    }
+  } catch (e) { line(false, "Could not reach Solana RPC: " + esc(e.message)); }
+}
+</script>
+</body>
+</html>

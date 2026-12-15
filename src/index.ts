@@ -150,6 +150,9 @@ export async function vet(env: Env, req: VetRequest, emit: (e: AgentEvent | Reco
     key_positives: v.key_positives,
     numbers_used: v.numbers_used,
     adjustments: v.adjustments,
+    unverified_numbers: v.unverified_numbers,
+    model_decision: v.model_decision,
+    model_confidence: v.model_confidence,
     channel: req.channel ?? null,
   };
   const hash = await recordHash(record);
@@ -289,6 +292,14 @@ export async function getVerdict(env: Env, id: string) {
   return { ...rowToResponse(row), record_json: row.record_json, steps: JSON.parse(row.steps_json) };
 }
 
+/** The newest Solana pool's token, as a realistic "fresh call" for demos. */
+async function freshCall(env: Env) {
+  const j = await coingecko(env).newPools();
+  const p = (j?.data || [])[0];
+  const id: string | undefined = p?.relationships?.base_token?.data?.id;
+  return { mint: id ? id.replace(/^solana_/, "") : null, pool: p?.attributes?.address ?? null, name: p?.attributes?.name ?? null, pool_created_at: p?.attributes?.pool_created_at ?? null };
+}
+
 async function health(env: Env) {
   let signer: string | null = null;
   let signerError: string | null = null;
@@ -325,6 +336,7 @@ export default {
         const v = await getVerdict(env, m[1]);
         return v ? json(v) : json({ error: "not found" }, 404);
       }
+      if (p === "/api/fresh" && request.method === "GET") return json(await freshCall(env));
       if (p === "/api/health") return json(await health(env));
       if (p === "/mcp") return await handleMcp(request, env, ctx);
     } catch (e) {

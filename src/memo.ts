@@ -17,6 +17,11 @@ export interface VerdictRecord {
   key_positives: string[];
   numbers_used: { label: string; value: number; source: string }[];
   adjustments: string[];
+  /** Cited numbers the code could not find in the data. */
+  unverified_numbers: { label: string; value: number; source: string }[];
+  /** What the model said before the code checks. */
+  model_decision: string;
+  model_confidence: number;
   channel: string | null;
 }
 

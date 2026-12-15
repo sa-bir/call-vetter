@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Scorecard · Call Vetter by Akratos</title>
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <a class="brand" href="/">Call Vetter <span>by Akratos</span></a>
+    <nav><a href="/">Vet a call</a><a href="/scorecard.html" class="on">Scorecard</a></nav>
+  </header>
+  <h1>Track record</h1>
+  <p class="lede">Every verdict, re-priced now with CoinGecko and checked against the price the agent saw. Each one was written to Solana when it was made, so none can be quietly edited or dropped. Watch and abstain are shown but not scored.</p>
+
+  <div class="card"><div class="stats" id="stats"></div><p class="muted" id="meta" style="margin:10px 0 0;font-size:13px"></p></div>
+  <div class="card">
+    <table id="t"><thead><tr><th>When</th><th>Token</th><th>Verdict</th><th class="num">Price then</th><th class="num">Now</th><th class="num">Change</th><th>Outcome</th><th class="hide-sm">Onchain</th></tr></thead><tbody></tbody></table>
+  </div>
+  <div class="card">
+    <h3>Scoring rules</h3>
+    <p class="muted" style="margin:0">Scored after 1 hour. <b>avoid</b> is right if the price fell 20% or more or liquidity dropped under $1k (or CoinGecko no longer lists it), wrong if it rose 20% or more. <b>pass</b> is right at +10% or more, wrong at −20% or a liquidity collapse. Anything in between is flat. Hit rate = right / (right + wrong).</p>
+  </div>
+  <footer>Prices provided by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a>. Not financial advice.</footer>
+</div>
+<script type="module">
+import { $, esc, short, fmtPrice, ago } from "/common.js";
+const j = await fetch("/api/verdicts?limit=100").then((r) => r.json());
+const s = j.summary || {};
+const stat = (v, l) => `<div class="stat"><b>${v ?? "–"}</b><span>${l}</span></div>`;
+$("#stats").innerHTML =
+  stat(s.total, "verdicts") +
+  stat(s.hit_rate === null || s.hit_rate === undefined ? "–" : Math.round(s.hit_rate * 100) + "%", `hit rate (${s.right ?? 0} right / ${s.wrong ?? 0} wrong)`) +
+  stat(s.abstain_rate === null || s.abstain_rate === undefined ? "–" : Math.round(s.abstain_rate * 100) + "%", "abstained") +
+  stat(s.avg_conf_right ?? "–", `avg confidence when right (wrong: ${s.avg_conf_wrong ?? "–"})`);
+$("#meta").textContent = `Re-priced ${new Date(j.repriced_at).toLocaleString()} via ${j.data_source}${j.reprice_error ? " · reprice error: " + j.reprice_error : ""}`;
+$("#t tbody").innerHTML = (j.verdicts || [])
+  .map((v) => {
+    const ch = v.score.return_pct;
+    return `<tr>
+      <td><a href="/verdict.html?id=${esc(v.id)}">${esc(ago(v.created_at))}</a></td>
+      <td>${esc(v.symbol || "?")} <span class="mono muted">${esc(short(v.mint))}</span></td>
+      <td><span class="badge ${esc(v.decision)}" style="font-size:11px;padding:3px 7px">${esc(v.decision)}</span> <span class="mono muted">${Number(v.confidence).toFixed(2)}</span></td>
+      <td class="num">${fmtPrice(v.price_usd)}</td><td class="num">${fmtPrice(v.price_now)}</td>
+      <td class="num">${ch === null ? "–" : (ch > 0 ? "+" : "") + ch + "%"}${v.score.liquidity_gone ? ' <span class="bad">rug?</span>' : ""}</td>
+      <td class="o-${esc(v.score.outcome)}">${esc(v.score.outcome.replace("_", " "))}</td>
+      <td class="hide-sm">${v.explorer_url ? `<a href="${esc(v.explorer_url)}" target="_blank" rel="noopener">memo tx</a>` : '<span class="warn">none</span>'}</td></tr>`;
+  })
+  .join("") || `<tr><td colspan="8" class="muted">No verdicts yet. <a href="/">Vet a call</a>.</td></tr>`;
+</script>
+</body>
+</html>
