@@ -90,13 +90,22 @@ export function clusterOf(rpcUrl: string): string {
   return "devnet";
 }
 
-/** Send the memo and wait (briefly) for confirmation. */
+/** memo_error of a verdict whose memo was sent but not seen confirmed yet. The cron re-checks these. */
+export const MEMO_PENDING = "sent, not yet confirmed";
+
+/**
+ * Send the memo and wait (briefly) for confirmation: at most `maxPolls` status polls.
+ * Once the transaction is sent its signature is never thrown away: an RPC error while polling
+ * returns `confirmed: false`, and the cron re-checks the signature later (recheckSignatures).
+ * Only a status that says the transaction itself failed throws.
+ */
 export async function sendMemo(opts: {
   secretKey: string;
   memo: string;
   rpcUrl?: string;
   fetchFn?: FetchLike;
-  waitMs?: number;
+  maxPolls?: number;
+  pollMs?: number;
   sleep?: (ms: number) => Promise<void>;
 }): Promise<MemoReceipt> {
   const url = opts.rpcUrl || DEFAULT_RPC;
@@ -107,16 +116,31 @@ export async function sendMemo(opts: {
   const { signature, wire } = await buildMemoTx(signer, opts.memo, bh.value.blockhash, BigInt(bh.value.lastValidBlockHeight));
   await rpc(f, url, "sendTransaction", [wire, { encoding: "base64", preflightCommitment: "confirmed" }]);
   let confirmed = false;
-  const deadline = Date.now() + (opts.waitMs ?? 20000);
-  while (Date.now() < deadline) {
-    const st = await rpc(f, url, "getSignatureStatuses", [[signature]]);
-    const s = st?.value?.[0];
-    if (s?.err) throw new Error(`memo transaction failed: ${JSON.stringify(s.err)}`);
-    if (s && (s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized")) {
-      confirmed = true;
-      break;
+  const polls = opts.maxPolls ?? 8;
+  for (let i = 0; i < polls && !confirmed; i++) {
+    if (i > 0) await sleep(opts.pollMs ?? 2000);
+    let s: any;
+    try {
+      s = (await rpc(f, url, "getSignatureStatuses", [[signature]]))?.value?.[0];
+    } catch {
+      continue; // the transaction is already sent: keep the signature, try the next poll
     }
-    await sleep(1000);
+    if (s?.err) throw new Error(`memo transaction failed: ${JSON.stringify(s.err)}`);
+    if (s && (s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized")) confirmed = true;
   }
   return { signature, signer: signer.address, cluster: clusterOf(url), explorer_url: explorerUrl(signature, url), confirmed };
+}
+
+export type SignatureState = "confirmed" | "failed" | "unknown";
+
+/** One getSignatureStatuses call (history included) for up to 256 signatures. */
+export async function signatureStates(rpcUrl: string, signatures: string[], fetchFn: FetchLike = fetch): Promise<Record<string, SignatureState>> {
+  const out: Record<string, SignatureState> = {};
+  if (!signatures.length) return out;
+  const st = await rpc(fetchFn, rpcUrl, "getSignatureStatuses", [signatures.slice(0, 256), { searchTransactionHistory: true }]);
+  signatures.slice(0, 256).forEach((sig, i) => {
+    const s = st?.value?.[i];
+    out[sig] = !s ? "unknown" : s.err ? "failed" : s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized" ? "confirmed" : "unknown";
+  });
+  return out;
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { getBase58Decoder, getBase64Encoder, getTransactionDecoder, getCompiledTransactionMessageDecoder } from "@solana/kit";
 import { canonicalJson, memoText, parseMemo, recordHash, sha256Hex, type VerdictRecord } from "../src/memo.js";
-import { buildMemoTx, clusterOf, explorerUrl, MEMO_PROGRAM, parseSecretKey, sendMemo, signerFromSecret } from "../src/solana.js";
+import { buildMemoTx, clusterOf, explorerUrl, MEMO_PROGRAM, parseSecretKey, sendMemo, signatureStates, signerFromSecret } from "../src/solana.js";
 
 // A throwaway key generated for tests only (never funded, never used on any cluster).
 async function testSecret(): Promise<{ json: string; b58: string }> {
@@ -88,6 +88,44 @@ describe("solana memo transaction", () => {
     expect(r.confirmed).toBe(true);
     expect(r.explorer_url).toBe(`https://explorer.solana.com/tx/${r.signature}?cluster=devnet`);
     expect(methods).toEqual(["getLatestBlockhash", "sendTransaction", "getSignatureStatuses", "getSignatureStatuses"]);
+  });
+  it("an RPC error while polling never discards a sent signature", async () => {
+    const k = await testSecret();
+    const methods: string[] = [];
+    const f = async (_u: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init!.body));
+      methods.push(body.method);
+      if (body.method === "getSignatureStatuses") return new Response("busy", { status: 503 });
+      const r = body.method === "getLatestBlockhash" ? { value: { blockhash: "EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N", lastValidBlockHeight: 10 } } : "sig";
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: r }));
+    };
+    const r = await sendMemo({ secretKey: k.b58, memo: "m", fetchFn: f, sleep: async () => {} });
+    expect(r.signature.length).toBeGreaterThan(80);
+    expect(r.confirmed).toBe(false);
+    // Bounded: 2 calls to send, then exactly 8 polls (the memo's share of the subrequest budget).
+    expect(methods.filter((m) => m === "getSignatureStatuses")).toHaveLength(8);
+    expect(methods).toHaveLength(10);
+  });
+  it("a transaction the cluster reports as failed is an error; a failed send has no signature to keep", async () => {
+    const k = await testSecret();
+    const mk = (statusResult: unknown, sendOk = true) => async (_u: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init!.body));
+      if (body.method === "sendTransaction" && !sendOk) return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { message: "blockhash not found" } }));
+      const r = body.method === "getLatestBlockhash" ? { value: { blockhash: "EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N", lastValidBlockHeight: 10 } } : body.method === "sendTransaction" ? "sig" : statusResult;
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: r }));
+    };
+    await expect(sendMemo({ secretKey: k.b58, memo: "m", fetchFn: mk({ value: [{ err: { InstructionError: [0, "x"] } }] }), sleep: async () => {} })).rejects.toThrow(/memo transaction failed/);
+    await expect(sendMemo({ secretKey: k.b58, memo: "m", fetchFn: mk(null, false), sleep: async () => {} })).rejects.toThrow(/blockhash not found/);
+  });
+  it("signatureStates: one call, history searched, confirmed / failed / unknown", async () => {
+    let params: any;
+    const f = async (_u: string, init?: RequestInit) => {
+      params = JSON.parse(String(init!.body)).params;
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { value: [{ confirmationStatus: "finalized", err: null }, null, { confirmationStatus: "confirmed", err: { x: 1 } }, { confirmationStatus: "processed", err: null }] } }));
+    };
+    expect(await signatureStates("https://rpc", ["a", "b", "c", "d"], f)).toEqual({ a: "confirmed", b: "unknown", c: "failed", d: "unknown" });
+    expect(params).toEqual([["a", "b", "c", "d"], { searchTransactionHistory: true }]);
+    expect(await signatureStates("https://rpc", [], f)).toEqual({});
   });
   it("cluster detection", () => {
     expect(clusterOf("https://api.mainnet-beta.solana.com")).toBe("mainnet-beta");

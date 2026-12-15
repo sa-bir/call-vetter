@@ -1,7 +1,8 @@
 // The scheduled job's own calls: so the track record grows without waiting for users, the cron
 // picks Solana tokens from CoinGecko's pool lists and vets them through the same pipeline as a
 // user (agent loop, code guards, memo pre-registration before storing). Each is stored with
-// source "auto" and a channel naming the list it came from, and the scorecard can filter on it.
+// source "auto" and a channel naming the list it came from; the scorecard's default view and
+// headline numbers are these verdicts. One vet per scheduled invocation, never more.
 
 import type { CoinGecko } from "./coingecko.js";
 import { num } from "./coingecko.js";
@@ -102,14 +103,16 @@ export function trendingCandidates(json: any, now: number): Candidate[] {
 }
 
 /**
- * Up to `n` tokens never vetted before, alternating fresh and trending (fresh first). When one
- * list runs dry the other fills the rest; each pick keeps the channel of the list it came from.
+ * Up to `n` tokens never vetted before, alternating the two lists. `first` says which list the
+ * first pick comes from (0 fresh, 1 trending); with one vet per run the caller alternates it from
+ * run to run. When one list runs dry the other fills the rest; each pick keeps the channel of the
+ * list it came from.
  */
-export function pickAutoCandidates(fresh: Candidate[], trending: Candidate[], vetted: Set<string>, n: number): Candidate[] {
+export function pickAutoCandidates(fresh: Candidate[], trending: Candidate[], vetted: Set<string>, n: number, first: 0 | 1 = 0): Candidate[] {
   const used = new Set(vetted);
   const queues = [fresh, trending].map((q) => q.filter((c) => !used.has(c.mint)));
   const out: Candidate[] = [];
-  let turn = 0;
+  let turn: number = first;
   while (out.length < n && queues.some((q) => q.length)) {
     const q = queues[turn % 2].length ? queues[turn % 2] : queues[(turn + 1) % 2];
     const c = q.shift()!;
@@ -121,18 +124,41 @@ export function pickAutoCandidates(fresh: Candidate[], trending: Candidate[], ve
   return out;
 }
 
-/** How many auto vets this run may make, given those made in the last 24 hours. */
-export function autoVetAllowance(perRun: number, perDay: number, doneLast24h: number): number {
+/**
+ * One scheduled invocation vets at most this many tokens, whatever AUTO_VETS_PER_RUN says: a
+ * second vet in the same invocation would eat the subrequests the first one's memo needs
+ * (src/budget.ts).
+ */
+export const MAX_VETS_PER_INVOCATION = 1;
+
+/** How many auto vets this run may make (0 or 1), given those already made this UTC day. */
+export function autoVetAllowance(perRun: number, perDay: number, doneToday: number): number {
   const p = Number.isFinite(perRun) ? Math.floor(perRun) : 0;
   const d = Number.isFinite(perDay) ? Math.floor(perDay) : 0;
-  return Math.max(0, Math.min(p, d - doneLast24h));
+  return Math.max(0, Math.min(MAX_VETS_PER_INVOCATION, p, d - doneToday));
 }
 
-/** Runs that vet: the first 15-minute slot of every `everyHours`-th UTC hour (0, 4, 8, … by default). */
+/** Candidates tried in one run when the token endpoint answers "unknown" (no model call is made for those). */
+export const UNKNOWN_TOKEN_TRIES = 3;
+
+export const DEFAULT_VET_EVERY_HOURS = 2;
+
+const everyOf = (everyHours: number) => (Number.isFinite(everyHours) && everyHours >= 1 ? Math.floor(everyHours) : DEFAULT_VET_EVERY_HOURS);
+
+/** Runs that vet: the first 15-minute slot of every `everyHours`-th UTC hour (0, 2, 4, … by default). */
 export function isVetSlot(scheduledTime: number, everyHours: number): boolean {
   const d = new Date(scheduledTime);
-  const e = Number.isFinite(everyHours) && everyHours >= 1 ? Math.floor(everyHours) : 4;
-  return d.getUTCHours() % e === 0 && d.getUTCMinutes() < 15;
+  return d.getUTCHours() % everyOf(everyHours) === 0 && d.getUTCMinutes() < 15;
+}
+
+/** Which list a vet slot starts from: fresh (0) and trending (1) alternate from slot to slot. */
+export function slotFirstList(scheduledTime: number, everyHours: number): 0 | 1 {
+  return (Math.floor(scheduledTime / (everyOf(everyHours) * 3_600_000)) % 2) as 0 | 1;
+}
+
+/** 00:00 UTC of the day `now` is in. The daily cap counts auto vets made since then. */
+export function utcDayStart(now: number): string {
+  return new Date(Math.floor(now / 86_400_000) * 86_400_000).toISOString();
 }
 
 export interface AutoVetDeps {
@@ -142,21 +168,25 @@ export interface AutoVetDeps {
   perRun: number;
   perDay: number;
   now: number;
+  /** Which list the pick comes from first (slotFirstList). Default fresh. */
+  first?: 0 | 1;
 }
 
 export interface AutoVetResult {
   allowance: number;
   candidates: number;
+  /** Vets started in this run (0 or 1), whether or not they ended in a stored verdict. */
+  attempted: number;
   vetted: { id: string; mint: string; channel: string; decision: string }[];
   errors: string[];
 }
 
-/** One scheduled vetting pass. Sequential: each vet is a full agent run plus a memo. */
+/** One scheduled vetting pass: at most one vet (a full agent run plus a memo). */
 export async function runAutoVets(d: AutoVetDeps): Promise<AutoVetResult> {
-  const since = new Date(d.now - 24 * 3_600_000).toISOString();
-  const row = await d.db.prepare("SELECT COUNT(*) AS n FROM verdicts WHERE source = 'auto' AND created_at > ?").bind(since).first<{ n: number }>();
+  // Per UTC day, counting every stored auto verdict (with or without a memo: each cost a model run).
+  const row = await d.db.prepare("SELECT COUNT(*) AS n FROM verdicts WHERE source = 'auto' AND created_at >= ?").bind(utcDayStart(d.now)).first<{ n: number }>();
   const allowance = autoVetAllowance(d.perRun, d.perDay, Number(row?.n ?? 0));
-  const res: AutoVetResult = { allowance, candidates: 0, vetted: [], errors: [] };
+  const res: AutoVetResult = { allowance, candidates: 0, attempted: 0, vetted: [], errors: [] };
   if (!allowance) return res;
 
   const settle = async (p: Promise<any>) => p.catch((e) => (res.errors.push(e instanceof Error ? e.message : String(e)), null));
@@ -172,12 +202,17 @@ export async function runAutoVets(d: AutoVetDeps): Promise<AutoVetResult> {
     .bind(...mints)
     .all<{ mint: string }>();
   const vetted = new Set((results || []).map((r) => r.mint));
-  for (const c of pickAutoCandidates(fresh, trend, vetted, allowance)) {
+  // One vet. If CoinGecko's token endpoint does not know a listed pool's token yet (the vet stops
+  // there, before any model call), try the next candidate, three at most.
+  for (const c of pickAutoCandidates(fresh, trend, vetted, UNKNOWN_TOKEN_TRIES, d.first ?? 0)) {
+    res.attempted = MAX_VETS_PER_INVOCATION;
     try {
       const out = await d.vet(c);
       res.vetted.push({ id: out.id, mint: c.mint, channel: c.channel, decision: out.verdict.decision });
+      break;
     } catch (e) {
       res.errors.push(`${c.mint}: ${e instanceof Error ? e.message : String(e)}`);
+      if ((e as { status?: number })?.status !== 404) break;
     }
   }
   return res;

@@ -9,7 +9,12 @@ export interface VerdictRecord {
   decision: string;
   confidence: number;
   price_usd: number | null;
+  /** Liquidity across the token's pools at verdict time. Absent in records made before it existed. */
+  liquidity_usd?: number | null;
+  /** False when CoinGecko had no record of the token at verdict time. Absent in older records. */
+  token_found?: boolean | null;
   created_at: string; // ISO time the verdict was made
+  /** The model that answered, as the API reported it. */
   model: string;
   data_source: string;
   rationale: string;
@@ -22,7 +27,13 @@ export interface VerdictRecord {
   /** What the model said before the code checks. */
   model_decision: string;
   model_confidence: number;
+  /** The list an auto pick came from. Always null for user verdicts: a caller's channel text is never stored. */
   channel: string | null;
+  /**
+   * SHA-256 of the canonical JSON of the tool outputs the numbers were checked against (the
+   * `facts` list served with the verdict). Absent in records made before it existed.
+   */
+  facts_sha256?: string;
   /** "user" (API, MCP, web) or "auto" (picked by the scheduled job). Absent in records made before it existed. */
   source?: "user" | "auto";
 }

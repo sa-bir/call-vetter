@@ -12,10 +12,14 @@ export const HORIZONS: Record<Horizon, { hours: number; graceHours: number }> = 
 
 /** A fall of this much (percent, vs the price the agent saw) counts as "dropped". */
 export const DROP_PCT = -30;
-/** Liquidity under this (USD) counts as gone, i.e. dropped. */
+/** Liquidity that falls under this (USD) counts as gone, i.e. dropped; a token already under it at the verdict is not scored. */
 export const GONE_LIQUIDITY_USD = 1000;
 
-export type SnapshotStatus = "ok" | "not_found" | "missed";
+/**
+ * "unconfirmed_not_found": CoinGecko's answer did not contain the token on the first read. It is
+ * read again on a later cron run and only then stored as "not_found"; until then it is pending.
+ */
+export type SnapshotStatus = "ok" | "not_found" | "missed" | "unconfirmed_not_found";
 
 export interface Snapshot {
   status: SnapshotStatus | null; // null: not taken yet
@@ -24,14 +28,29 @@ export interface Snapshot {
   liquidity: number | null;
 }
 
-export type Outcome = "right" | "wrong" | "pending" | "missed" | "not_scored" | "no_price";
+/**
+ * excluded: the token was already in the dropped state when the verdict was made.
+ * repeat: an earlier listed verdict on the same token is the scored one.
+ */
+export type Outcome = "right" | "wrong" | "pending" | "missed" | "not_scored" | "no_price" | "excluded" | "repeat";
 
 export interface HorizonScore {
   outcome: Outcome;
   return_pct: number | null;
-  /** Fell >= 30% or liquidity gone. null when unknown (pending, missed, no price). */
+  /** Fell >= 30%, liquidity fell under $1k, or delisted. null when unknown or not counted (pending, missed, no price, excluded, repeat). */
   dropped: boolean | null;
   liquidity_gone: boolean;
+}
+
+/** What was known about the token when the verdict was made. */
+export interface AtVerdict {
+  price: number | null;
+  /** Liquidity across pools; null when the record does not hold it (verdicts made before it was stored). */
+  liquidity: number | null;
+  /** False when CoinGecko had no record of the token. */
+  listed?: boolean | null;
+  /** True when an earlier listed verdict on the same mint exists. */
+  repeat?: boolean;
 }
 
 export const SCORED_DECISIONS = ["avoid", "pass"] as const;
@@ -41,18 +60,32 @@ export function returnPct(priceAt: number | null, price: number | null): number 
   return Math.round(((price - priceAt) / priceAt) * 10000) / 100;
 }
 
+/** Already "dropped" when the verdict was made: not listed by CoinGecko, or liquidity under $1k. */
+export function droppedAtVerdict(at: AtVerdict): boolean {
+  return at.listed === false || (at.liquidity !== null && at.liquidity < GONE_LIQUIDITY_USD);
+}
+
 /**
  * Score one verdict at one horizon.
- *   dropped = CoinGecko no longer lists the token, or liquidity < $1k, or the price fell >= 30%.
+ *   repeat    a later verdict on a token that already has a listed one: not scored, not in the base rate.
+ *   excluded  the token was already dropped at verdict time (not listed, or liquidity < $1k):
+ *             nothing could change after the verdict, so not scored and not in the base rate.
+ *   dropped = CoinGecko no longer lists the token (confirmed by two reads), or liquidity fell from
+ *             $1k or more at the verdict to under $1k, or the price fell >= 30%.
+ *             When the liquidity at the verdict is unknown, low liquidity alone is not a drop.
  *   avoid: right if dropped, wrong otherwise.
  *   pass:  right if not dropped, wrong if dropped.
  *   watch / abstain: not scored (but still counted in the base rate of drops).
  */
-export function horizonScore(decision: string, priceAt: number | null, snap: Snapshot): HorizonScore {
-  if (!snap.status) return { outcome: "pending", return_pct: null, dropped: null, liquidity_gone: false };
-  if (snap.status === "missed") return { outcome: "missed", return_pct: null, dropped: null, liquidity_gone: false };
-  const gone = snap.status === "not_found" || (snap.liquidity !== null && snap.liquidity < GONE_LIQUIDITY_USD);
-  const ret = snap.status === "ok" ? returnPct(priceAt, snap.price) : null;
+export function horizonScore(decision: string, at: AtVerdict, snap: Snapshot): HorizonScore {
+  const none = (outcome: Outcome): HorizonScore => ({ outcome, return_pct: null, dropped: null, liquidity_gone: false });
+  if (at.repeat) return none("repeat");
+  const ret = snap.status === "ok" ? returnPct(at.price, snap.price) : null;
+  if (droppedAtVerdict(at)) return { ...none("excluded"), return_pct: ret };
+  if (!snap.status || snap.status === "unconfirmed_not_found") return none("pending");
+  if (snap.status === "missed") return none("missed");
+  const liquidityFell = at.liquidity !== null && snap.liquidity !== null && snap.liquidity < GONE_LIQUIDITY_USD;
+  const gone = snap.status === "not_found" || liquidityFell;
   const dropped: boolean | null = gone ? true : ret === null ? null : ret <= DROP_PCT;
   const scored = (SCORED_DECISIONS as readonly string[]).includes(decision);
   if (!scored) return { outcome: "not_scored", return_pct: ret, dropped, liquidity_gone: gone };
@@ -69,11 +102,14 @@ export function nowChange(priceAt: number | null, priceNow: number | null, liqui
   };
 }
 
+/** No rate (hit rate, base rate, abstain share) is given from fewer verdicts than this; the counts always are. */
+export const MIN_FOR_RATE = 5;
+
 export interface DecisionRate {
   scored: number;
   right: number;
   wrong: number;
-  hit_rate: number | null; // right / scored
+  hit_rate: number | null; // right / scored; null under MIN_FOR_RATE scored
 }
 
 export interface HorizonSummary {
@@ -82,13 +118,17 @@ export interface HorizonSummary {
   pending: number;
   missed: number;
   no_price: number;
+  /** Already dropped at verdict time: not scored, not in the base rate. */
+  excluded: number;
+  /** Later verdicts on a token that already has one: not scored, not in the base rate. */
+  repeat: number;
   right: number;
   wrong: number;
   hit_rate: number | null;
   /** avoid: share that dropped. pass: share that did not drop. */
   avoid: DecisionRate;
   pass: DecisionRate;
-  /** Of every verdict with a known outcome at this horizon (any decision), the share that dropped. */
+  /** Of every counted verdict with a known outcome at this horizon (any decision), the share that dropped. */
   base_rate_drop: { known: number; dropped: number; rate: number | null };
   avg_conf_right: number | null;
   avg_conf_wrong: number | null;
@@ -107,11 +147,13 @@ export interface Summary {
   by_decision: Record<string, number>;
   by_source: Record<string, number>;
   abstain_rate: number | null;
+  min_for_rate: number;
   h24: HorizonSummary;
   h1: HorizonSummary;
 }
 
-const ratio = (a: number, b: number) => (b ? Math.round((a / b) * 100) / 100 : null);
+/** a / b to two decimals; null when b is under MIN_FOR_RATE. */
+const ratio = (a: number, b: number) => (b >= MIN_FOR_RATE ? Math.round((a / b) * 100) / 100 : null);
 
 function horizonSummary(horizon: Horizon, rows: SummaryRow[]): HorizonSummary {
   const key = horizon === "1h" ? "h1" : "h24";
@@ -122,6 +164,8 @@ function horizonSummary(horizon: Horizon, rows: SummaryRow[]): HorizonSummary {
   let pending = 0,
     missed = 0,
     noPrice = 0,
+    excluded = 0,
+    repeat = 0,
     known = 0,
     dropped = 0,
     cr = 0,
@@ -131,6 +175,8 @@ function horizonSummary(horizon: Horizon, rows: SummaryRow[]): HorizonSummary {
     if (s.outcome === "pending") pending++;
     else if (s.outcome === "missed") missed++;
     else if (s.outcome === "no_price") noPrice++;
+    else if (s.outcome === "excluded") excluded++;
+    else if (s.outcome === "repeat") repeat++;
     if (s.dropped !== null) {
       known++;
       if (s.dropped) dropped++;
@@ -156,6 +202,8 @@ function horizonSummary(horizon: Horizon, rows: SummaryRow[]): HorizonSummary {
     pending,
     missed,
     no_price: noPrice,
+    excluded,
+    repeat,
     right,
     wrong,
     hit_rate: ratio(right, right + wrong),
@@ -179,6 +227,7 @@ export function summarize(rows: SummaryRow[]): Summary {
     by_decision: by,
     by_source: bySource,
     abstain_rate: ratio(by.abstain || 0, rows.length),
+    min_for_rate: MIN_FOR_RATE,
     h24: horizonSummary("24h", rows),
     h1: horizonSummary("1h", rows),
   };
