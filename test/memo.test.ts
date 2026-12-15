@@ -65,6 +65,8 @@ describe("solana memo transaction", () => {
     const msg = getCompiledTransactionMessageDecoder().decode(tx.messageBytes) as any;
     expect(msg.staticAccounts).toContain(MEMO_PROGRAM);
     expect(msg.staticAccounts[0]).toBe(signer.address);
+    // Fee payer must be a writable signer; the memo program read-only.
+    expect(msg.header).toEqual({ numSignerAccounts: 1, numReadonlySignerAccounts: 0, numReadonlyNonSignerAccounts: 1 });
     expect(new TextDecoder().decode(msg.instructions[0].data)).toBe("callvetter:v1 test");
   });
   it("sends over JSON-RPC and waits for confirmation", async () => {
