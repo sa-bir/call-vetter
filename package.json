@@ -1,0 +1,25 @@
+{
+  "name": "call-vetter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Call Vetter by Akratos: an AI agent that vets Solana token calls with CoinGecko onchain data and pre-registers each verdict on Solana.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "keygen": "node scripts/keygen.mjs"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.21.0",
+    "@solana/kit": "^8.6.0",
+    "bs58": "^6.0.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260702.1",
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.86.0"
+  }
+}

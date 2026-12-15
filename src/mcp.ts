@@ -1,0 +1,111 @@
+// Minimal MCP server (Streamable HTTP transport, JSON responses, stateless) at POST /mcp,
+// so agents such as the Akratos bot or Claude can call the vetter as a tool.
+
+export const MCP_TOOLS = [
+  {
+    name: "vet_call",
+    description:
+      "Vet a Solana token call. Runs the Call Vetter agent on CoinGecko onchain data and returns a verdict (pass, watch, avoid or abstain) with confidence, risks, the numbers it relied on, and the Solana devnet memo transaction that pre-registered it. Takes 20-60 s. A mint vetted in the last few minutes returns the stored verdict.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        mint: { type: "string", description: "Solana token mint address" },
+        channel: { type: "string", description: "Optional: name of the call channel that posted it" },
+        called_at: { type: "string", description: "Optional: ISO time the call was posted" },
+      },
+      required: ["mint"],
+    },
+  },
+  {
+    name: "get_verdict",
+    description: "Fetch one stored verdict by id, with the exact record that was hashed into the memo, its hash and the data steps.",
+    inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+  },
+  {
+    name: "list_verdicts",
+    description: "Track record: recent verdicts re-priced with CoinGecko, each scored right/wrong/flat, plus summary hit rate.",
+    inputSchema: { type: "object", properties: { limit: { type: "number" } } },
+  },
+];
+
+export interface McpHandlers {
+  vet(args: any, request: Request): Promise<unknown>;
+  getVerdict(id: string): Promise<unknown>;
+  listVerdicts(limit: number): Promise<unknown>;
+}
+
+const PROTOCOL = "2025-06-18";
+
+export async function mcpDispatch(msg: any, h: McpHandlers, request: Request): Promise<any | null> {
+  const id = msg?.id ?? null;
+  const ok = (result: unknown) => ({ jsonrpc: "2.0", id, result });
+  const err = (code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } });
+  if (!msg || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") return err(-32600, "invalid request");
+  if (msg.id === undefined) return null; // notification (e.g. notifications/initialized)
+  switch (msg.method) {
+    case "initialize":
+      return ok({
+        protocolVersion: msg.params?.protocolVersion || PROTOCOL,
+        capabilities: { tools: {} },
+        serverInfo: { name: "call-vetter", version: "0.1.0" },
+        instructions: "Vets Solana token calls with CoinGecko onchain data. Verdicts are risk screens, not financial advice. Data provided by CoinGecko.",
+      });
+    case "ping":
+      return ok({});
+    case "tools/list":
+      return ok({ tools: MCP_TOOLS });
+    case "tools/call": {
+      const name = msg.params?.name;
+      const args = msg.params?.arguments || {};
+      try {
+        let out: unknown;
+        if (name === "vet_call") out = await h.vet(args, request);
+        else if (name === "get_verdict") out = await h.getVerdict(String(args.id || ""));
+        else if (name === "list_verdicts") out = await h.listVerdicts(Number(args.limit || 20));
+        else return err(-32602, `unknown tool ${name}`);
+        return ok({ content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out });
+      } catch (e) {
+        return ok({ content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }], isError: true });
+      }
+    }
+    default:
+      return err(-32601, `method not found: ${msg.method}`);
+  }
+}
+
+export async function handleMcpWith(request: Request, h: McpHandlers): Promise<Response> {
+  const headers = { "content-type": "application/json", "access-control-allow-origin": "*" };
+  if (request.method === "GET") return new Response("Method Not Allowed", { status: 405, headers: { allow: "POST" } });
+  if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
+  let body: any;
+  try {
+    body = await request.json();
+  } catch {
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } }), { status: 400, headers });
+  }
+  if (Array.isArray(body)) {
+    const outs = (await Promise.all(body.map((m) => mcpDispatch(m, h, request)))).filter(Boolean);
+    return outs.length ? new Response(JSON.stringify(outs), { headers }) : new Response(null, { status: 202 });
+  }
+  const out = await mcpDispatch(body, h, request);
+  return out ? new Response(JSON.stringify(out), { headers }) : new Response(null, { status: 202 });
+}
+
+// Wired to the Worker's handlers.
+import type { Env } from "./index.js";
+export async function handleMcp(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {
+  const idx = await import("./index.js");
+  return handleMcpWith(request, {
+    async vet(args, req) {
+      const v = idx.validateVetRequest(args);
+      if (typeof v === "string") throw new Error(v);
+      return idx.vetWithLimits(env, v, req);
+    },
+    async getVerdict(id) {
+      const r = await idx.getVerdict(env, id);
+      if (!r) throw new Error("not found");
+      return r;
+    },
+    listVerdicts: (limit) => idx.listVerdicts(env, limit),
+  });
+}

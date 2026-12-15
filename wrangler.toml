@@ -1,0 +1,33 @@
+name = "call-vetter"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Front end in public/ is served as static assets; /api/* and /mcp run the Worker first.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = ["/api/*", "/mcp"]
+
+# Create with: npx wrangler d1 create call-vetter   (then paste the id below)
+[[d1_databases]]
+binding = "DB"
+database_name = "call-vetter"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[vars]
+ANTHROPIC_MODEL = "claude-sonnet-5-5"
+ANTHROPIC_EFFORT = "medium"
+SOLANA_RPC_URL = "https://api.devnet.solana.com"
+VET_RATE_LIMIT_PER_HOUR = "10"
+VET_DEDUPE_MINUTES = "10"
+
+[observability]
+enabled = true
+
+# Secrets (never in this file):
+#   npx wrangler secret put ANTHROPIC_API_KEY
+#   npx wrangler secret put COINGECKO_API_KEY          (or COINGECKO_PRO_API_KEY)
+#   npx wrangler secret put VETTER_SOLANA_SECRET_KEY
+#   npx wrangler secret put VET_API_TOKEN              (optional: lets the bot skip the per-IP limit)

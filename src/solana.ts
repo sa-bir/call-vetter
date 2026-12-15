@@ -1,0 +1,122 @@
+// Pre-registration: send the verdict memo as an SPL Memo transaction on Solana devnet.
+// @solana/kit builds and signs the transaction (WebCrypto Ed25519, runs in Workers);
+// JSON-RPC goes over an injectable fetch so tests run offline.
+
+import {
+  AccountRole,
+  address,
+  appendTransactionMessageInstruction,
+  createKeyPairSignerFromBytes,
+  createTransactionMessage,
+  getBase58Encoder,
+  getBase64EncodedWireTransaction,
+  getSignatureFromTransaction,
+  pipe,
+  setTransactionMessageFeePayerSigner,
+  setTransactionMessageLifetimeUsingBlockhash,
+  signTransactionMessageWithSigners,
+  type Blockhash,
+  type KeyPairSigner,
+} from "@solana/kit";
+import type { FetchLike } from "./coingecko.js";
+
+export const MEMO_PROGRAM = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr";
+export const DEFAULT_RPC = "https://api.devnet.solana.com";
+
+/** Secret key as base58 (Phantom export) or a JSON array of 64 bytes (solana-keygen file). */
+export function parseSecretKey(s: string): Uint8Array {
+  const t = s.trim();
+  let bytes: Uint8Array;
+  if (t.startsWith("[")) {
+    const arr = JSON.parse(t);
+    if (!Array.isArray(arr)) throw new Error("secret key JSON must be an array");
+    bytes = Uint8Array.from(arr);
+  } else {
+    bytes = Uint8Array.from(getBase58Encoder().encode(t));
+  }
+  if (bytes.length !== 64) throw new Error(`secret key must be 64 bytes, got ${bytes.length}`);
+  return bytes;
+}
+
+export async function signerFromSecret(s: string): Promise<KeyPairSigner> {
+  return createKeyPairSignerFromBytes(parseSecretKey(s));
+}
+
+export async function buildMemoTx(signer: KeyPairSigner, memo: string, blockhash: string, lastValidBlockHeight: bigint) {
+  const ix = {
+    programAddress: address(MEMO_PROGRAM),
+    accounts: [{ address: signer.address, role: AccountRole.READONLY_SIGNER, signer }],
+    data: new TextEncoder().encode(memo),
+  };
+  const msg = pipe(
+    createTransactionMessage({ version: 0 }),
+    (m) => setTransactionMessageFeePayerSigner(signer, m),
+    (m) => setTransactionMessageLifetimeUsingBlockhash({ blockhash: blockhash as Blockhash, lastValidBlockHeight }, m),
+    (m) => appendTransactionMessageInstruction(ix as any, m),
+  );
+  const tx = await signTransactionMessageWithSigners(msg);
+  return { signature: getSignatureFromTransaction(tx) as string, wire: getBase64EncodedWireTransaction(tx) as string };
+}
+
+async function rpc(fetchFn: FetchLike, url: string, method: string, params: unknown[]): Promise<any> {
+  const res = await fetchFn(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  if (!res.ok) throw new Error(`Solana RPC ${method} HTTP ${res.status}`);
+  const j: any = await res.json();
+  if (j.error) throw new Error(`Solana RPC ${method}: ${j.error.message ?? JSON.stringify(j.error)}`);
+  return j.result;
+}
+
+export interface MemoReceipt {
+  signature: string;
+  signer: string;
+  cluster: string;
+  explorer_url: string;
+  confirmed: boolean;
+}
+
+export function explorerUrl(sig: string, rpcUrl: string): string {
+  const cluster = clusterOf(rpcUrl);
+  return `https://explorer.solana.com/tx/${sig}${cluster === "mainnet-beta" ? "" : `?cluster=${cluster}`}`;
+}
+
+export function clusterOf(rpcUrl: string): string {
+  if (/devnet/.test(rpcUrl)) return "devnet";
+  if (/testnet/.test(rpcUrl)) return "testnet";
+  if (/mainnet/.test(rpcUrl)) return "mainnet-beta";
+  return "devnet";
+}
+
+/** Send the memo and wait (briefly) for confirmation. */
+export async function sendMemo(opts: {
+  secretKey: string;
+  memo: string;
+  rpcUrl?: string;
+  fetchFn?: FetchLike;
+  waitMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+}): Promise<MemoReceipt> {
+  const url = opts.rpcUrl || DEFAULT_RPC;
+  const f = opts.fetchFn || fetch;
+  const sleep = opts.sleep || ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const signer = await signerFromSecret(opts.secretKey);
+  const bh = await rpc(f, url, "getLatestBlockhash", [{ commitment: "confirmed" }]);
+  const { signature, wire } = await buildMemoTx(signer, opts.memo, bh.value.blockhash, BigInt(bh.value.lastValidBlockHeight));
+  await rpc(f, url, "sendTransaction", [wire, { encoding: "base64", preflightCommitment: "confirmed" }]);
+  let confirmed = false;
+  const deadline = Date.now() + (opts.waitMs ?? 20000);
+  while (Date.now() < deadline) {
+    const st = await rpc(f, url, "getSignatureStatuses", [[signature]]);
+    const s = st?.value?.[0];
+    if (s?.err) throw new Error(`memo transaction failed: ${JSON.stringify(s.err)}`);
+    if (s && (s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized")) {
+      confirmed = true;
+      break;
+    }
+    await sleep(1000);
+  }
+  return { signature, signer: signer.address, cluster: clusterOf(url), explorer_url: explorerUrl(signature, url), confirmed };
+}
