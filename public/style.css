@@ -76,7 +76,14 @@ td.num, th.num { text-align: right; font-family: var(--mono); }
 .stat b { display: block; font-size: 22px; font-family: var(--mono); }
 .stat span { color: var(--muted); font-size: 12px; }
 .o-right { color: var(--pass); } .o-wrong { color: var(--avoid); } .o-flat { color: var(--watch); }
-.o-not_scored, .o-too_early, .o-no_price { color: var(--muted); }
+.o-not_scored, .o-too_early, .o-no_price, .o-pending, .o-missed { color: var(--muted); }
+.filters { display: flex; gap: 8px; margin: 0 0 14px; flex-wrap: wrap; }
+.filters a { padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); text-decoration: none; font-size: 13px; }
+.filters a.on { color: var(--text); border-color: var(--accent); }
+.calib { margin: 12px 0 0; font-size: 14px; line-height: 1.5; }
+.tag { font-size: 11px; padding: 2px 7px; border-radius: 6px; background: var(--panel2); color: var(--muted); white-space: nowrap; }
+.tag.auto { color: var(--accent); }
+.scroll { overflow-x: auto; }
 footer { margin-top: 40px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding-top: 16px; }
 .hidden { display: none; }
 .err { color: var(--avoid); }

@@ -13,42 +13,82 @@
     <nav><a href="/">Vet a call</a><a href="/scorecard.html" class="on">Scorecard</a></nav>
   </header>
   <h1>Track record</h1>
-  <p class="lede">Every verdict, re-priced now with CoinGecko and checked against the price the agent saw. Each one was written to Solana when it was made, so none can be quietly edited or dropped. Watch and abstain are shown but not scored.</p>
+  <p class="lede">Every verdict, scored on what the token did in the 24 hours after it. Each was written to Solana before it was shown, so none can be quietly edited or dropped. Besides calls people submit, the vetter picks Solana tokens itself every 4 hours (a fresh pool and a trending one, from CoinGecko), so the record keeps growing on its own.</p>
 
-  <div class="card"><div class="stats" id="stats"></div><p class="muted" id="meta" style="margin:10px 0 0;font-size:13px"></p></div>
+  <div class="filters" id="filters">
+    <a data-f="all" href="?source=all">All</a><a data-f="auto" href="?source=auto">Picked by the vetter</a><a data-f="user" href="?source=user">Submitted by users</a>
+  </div>
+
   <div class="card">
-    <table id="t"><thead><tr><th>When</th><th>Token</th><th>Verdict</th><th class="num">Price then</th><th class="num">Now</th><th class="num">Change</th><th>Outcome</th><th class="hide-sm">Onchain</th></tr></thead><tbody></tbody></table>
+    <div class="stats" id="stats"></div>
+    <p class="calib" id="calib"></p>
+    <p class="muted" id="meta" style="margin:8px 0 0;font-size:13px"></p>
+  </div>
+  <div class="card scroll">
+    <table id="t"><thead><tr>
+      <th>When</th><th>Token</th><th class="hide-sm">From</th><th>Verdict</th><th class="num">Price then</th>
+      <th class="num">+1h</th><th class="num">+24h</th><th>24h outcome</th><th class="num hide-sm">Now</th><th class="hide-sm">Onchain</th>
+    </tr></thead><tbody></tbody></table>
   </div>
   <div class="card">
     <h3>Scoring rules</h3>
-    <p class="muted" style="margin:0">Scored after 1 hour. <b>avoid</b> is right if the price fell 20% or more or liquidity dropped under $1k (or CoinGecko no longer lists it), wrong if it rose 20% or more. <b>pass</b> is right at +10% or more, wrong at −20% or a liquidity collapse. Anything in between is flat. Hit rate = right / (right + wrong).</p>
+    <p class="muted" style="margin:0 0 8px">The vetter's scheduled job reads each token's price from CoinGecko once at <b>+1 hour</b> and once at <b>+24 hours</b> after the verdict and stores it. Scores use the <b>+24h</b> price, never a later one; until it exists the verdict is <i>pending</i>. A token has <b>dropped</b> if its price fell 30% or more from the price the agent saw, its liquidity fell under $1k, or CoinGecko no longer lists it.</p>
+    <p class="muted" style="margin:0 0 8px"><b>avoid</b> is right if the token dropped, wrong if it did not. <b>pass</b> is right if it did not drop, wrong if it did. <b>watch</b> and <b>abstain</b> are not scored, but count in the <b>base rate</b>: the share of every vetted token that dropped, which is what an avoid hit rate should beat. A snapshot the job could not take on time (+1h within 30 minutes, +24h within 2 hours) is <i>missed</i> and never filled in later. "Now" is today's price, for context only.</p>
+    <p class="muted" style="margin:0">Only verdicts with a Solana memo count in the summary. Each row links to its verification page and memo transaction.</p>
   </div>
   <footer>Prices provided by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a>. Not financial advice.</footer>
 </div>
 <script type="module">
 import { $, esc, short, fmtPrice, ago } from "/common.js";
-const j = await fetch("/api/verdicts?limit=100").then((r) => r.json());
+const f = new URLSearchParams(location.search).get("source");
+const filter = f === "auto" || f === "user" ? f : "all";
+for (const a of document.querySelectorAll("#filters a")) a.classList.toggle("on", a.dataset.f === filter);
+
+const j = await fetch(`/api/verdicts?limit=200&source=${filter}`).then((r) => r.json());
 const s = j.summary || {};
+const h = s.h24 || {};
+const pct = (x) => (x === null || x === undefined ? "–" : Math.round(x * 100) + "%");
 const stat = (v, l) => `<div class="stat"><b>${v ?? "–"}</b><span>${l}</span></div>`;
+const by = s.by_decision || {};
+const src = s.by_source || {};
 $("#stats").innerHTML =
-  stat(s.total, "verdicts") +
-  stat(s.hit_rate === null || s.hit_rate === undefined ? "–" : Math.round(s.hit_rate * 100) + "%", `hit rate (${s.right ?? 0} right / ${s.wrong ?? 0} wrong)`) +
-  stat(s.abstain_rate === null || s.abstain_rate === undefined ? "–" : Math.round(s.abstain_rate * 100) + "%", "abstained") +
-  stat(s.avg_conf_right ?? "–", `avg confidence when right (wrong: ${s.avg_conf_wrong ?? "–"})`);
-$("#meta").textContent = `Re-priced ${new Date(j.repriced_at).toLocaleString()} via ${j.data_source}${j.reprice_error ? " · reprice error: " + j.reprice_error : ""}`;
-$("#t tbody").innerHTML = (j.verdicts || [])
-  .map((v) => {
-    const ch = v.score.return_pct;
-    return `<tr>
-      <td><a href="/verdict.html?id=${esc(v.id)}">${esc(ago(v.created_at))}</a></td>
+  stat(s.total ?? 0, `verdicts: ${["pass", "watch", "avoid", "abstain"].map((d) => `${by[d] || 0} ${d}`).join(", ")}` + (filter === "all" ? ` · ${src.auto || 0} picked by the vetter, ${src.user || 0} by users` : "")) +
+  stat(pct(h.avoid?.hit_rate), `avoid hit rate at 24h (${h.avoid?.right ?? 0} of ${h.avoid?.scored ?? 0} dropped)`) +
+  stat(pct(h.pass?.hit_rate), `pass hit rate at 24h (${h.pass?.right ?? 0} of ${h.pass?.scored ?? 0} held)`) +
+  stat(pct(s.abstain_rate), `abstained · ${h.pending ?? 0} still pending 24h`);
+const base = h.base_rate_drop || {};
+$("#calib").innerHTML = h.scored
+  ? `<b>Calibration at 24h:</b> avoid calls that fell ≥30% (or lost liquidity): <b>${h.avoid.right}/${h.avoid.scored}</b> (${pct(h.avoid.hit_rate)}) · pass calls that didn't fall ≥30%: <b>${h.pass.right}/${h.pass.scored}</b> (${pct(h.pass.hit_rate)}) · base rate: <b>${pct(base.rate)}</b> of all ${base.known} vetted tokens with a 24h price fell ≥30%.` +
+    ` Avg confidence when right ${h.avg_conf_right ?? "–"}, when wrong ${h.avg_conf_wrong ?? "–"}.` +
+    (s.h1?.scored ? ` <span class="muted">At +1h: avoid ${pct(s.h1.avoid.hit_rate)} (${s.h1.avoid.scored}), pass ${pct(s.h1.pass.hit_rate)} (${s.h1.pass.scored}), base rate ${pct(s.h1.base_rate_drop.rate)}.</span>` : "")
+  : `<b>No verdict has reached its 24-hour mark yet.</b> ${h.pending ?? 0} pending. Scores appear here as each verdict turns 24 hours old.`;
+$("#meta").textContent = `Snapshots by the scheduled job · "now" re-priced ${new Date(j.repriced_at).toLocaleString()} via ${j.data_source}${j.reprice_error ? " · reprice error: " + j.reprice_error : ""}`;
+
+const chg = (x) => (x === null || x === undefined ? "–" : (x > 0 ? "+" : "") + x + "%");
+const snapCell = (sn) => {
+  if (!sn.status) return '<span class="muted">pending</span>';
+  if (sn.status === "missed") return '<span class="muted" title="the job did not run inside the window">missed</span>';
+  if (sn.status === "not_found") return '<span class="bad" title="CoinGecko no longer lists the token">delisted</span>';
+  return `${chg(sn.return_pct)}${sn.liquidity_gone ? ' <span class="bad" title="liquidity under $1k">rug</span>' : ""}`;
+};
+const outcome = (o) => ({ right: "right", wrong: "wrong", pending: "pending", missed: "missed", not_scored: "not scored", no_price: "no price" })[o] || o;
+$("#t tbody").innerHTML =
+  (j.verdicts || [])
+    .map((v) => {
+      const from = v.source === "auto" ? `<span class="tag auto">${esc((v.channel || "auto").replace(/^auto:\s*/, ""))}</span>` : `<span class="tag">user${v.channel ? ": " + esc(v.channel) : ""}</span>`;
+      return `<tr>
+      <td><a href="/verdict.html?id=${esc(v.id)}" title="${esc(v.created_at)}">${esc(ago(v.created_at))}</a></td>
       <td>${esc(v.symbol || "?")} <span class="mono muted">${esc(short(v.mint))}</span></td>
+      <td class="hide-sm">${from}</td>
       <td><span class="badge ${esc(v.decision)}" style="font-size:11px;padding:3px 7px">${esc(v.decision)}</span> <span class="mono muted">${Number(v.confidence).toFixed(2)}</span></td>
-      <td class="num">${fmtPrice(v.price_usd)}</td><td class="num">${fmtPrice(v.price_now)}</td>
-      <td class="num">${ch === null ? "–" : (ch > 0 ? "+" : "") + ch + "%"}${v.score.liquidity_gone ? ' <span class="bad">rug?</span>' : ""}</td>
-      <td class="o-${esc(v.score.outcome)}">${esc(v.score.outcome.replace("_", " "))}</td>
-      <td class="hide-sm">${v.explorer_url ? `<a href="${esc(v.explorer_url)}" target="_blank" rel="noopener">memo tx</a>` : '<span class="warn">none</span>'}</td></tr>`;
-  })
-  .join("") || `<tr><td colspan="8" class="muted">No verdicts yet. <a href="/">Vet a call</a>.</td></tr>`;
+      <td class="num">${fmtPrice(v.price_usd)}</td>
+      <td class="num">${snapCell(v.h1)}</td>
+      <td class="num">${snapCell(v.h24)}</td>
+      <td class="o-${esc(v.h24.outcome)}">${esc(outcome(v.h24.outcome))}</td>
+      <td class="num hide-sm">${chg(v.now?.return_pct)}${v.now?.liquidity_gone ? ' <span class="bad">rug?</span>' : ""}</td>
+      <td class="hide-sm"><a href="/verdict.html?id=${esc(v.id)}">verify</a> · ${v.explorer_url ? `<a href="${esc(v.explorer_url)}" target="_blank" rel="noopener">memo tx</a>` : '<span class="warn">no memo</span>'}</td></tr>`;
+    })
+    .join("") || `<tr><td colspan="10" class="muted">No verdicts yet. <a href="/">Vet a call</a>.</td></tr>`;
 </script>
 </body>
 </html>
