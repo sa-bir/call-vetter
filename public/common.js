@@ -48,11 +48,28 @@ export function verdictCard(v, extra = {}) {
   ${adj}`;
 }
 
+/** Same serialisation as the Worker (src/memo.ts): object keys sorted at every level. */
+export function canonicalJson(x) {
+  if (x === null || typeof x !== "object") return JSON.stringify(x);
+  if (Array.isArray(x)) return `[${x.map(canonicalJson).join(",")}]`;
+  return `{${Object.keys(x).filter((k) => x[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canonicalJson(x[k])}`).join(",")}}`;
+}
+export async function sha256Hex(s) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** confirmed: memo on Solana. unconfirmed: sent, not seen confirmed yet. none: no memo. Older API answers have no `registration`. */
+export const registrationOf = (r) => r.registration || (!r.signature ? "none" : !r.memo_error ? "confirmed" : /^sent, not yet confirmed/.test(r.memo_error) ? "unconfirmed" : "none");
+
 export function chainBlock(r) {
-  if (r.signature)
-    return `<div class="chain">Pre-registered on Solana ${r.memo_error ? `<span class="warn">(${esc(r.memo_error)})</span>` : '<span class="ok">✓</span>'} ·
-      <a href="${esc(r.explorer_url)}" target="_blank" rel="noopener">view memo transaction</a> ·
+  const reg = registrationOf(r);
+  const tx = r.signature && r.explorer_url ? ` · <a href="${esc(r.explorer_url)}" target="_blank" rel="noopener">view memo transaction</a>` : "";
+  if (reg === "confirmed")
+    return `<div class="chain">Pre-registered on Solana <span class="ok">✓</span>${tx} ·
       <a href="/verdict.html?id=${esc(r.id)}">verify hash</a>
       <div class="mono muted" style="margin-top:6px">${esc(r.memo)}</div></div>`;
-  return `<div class="chain"><span class="warn">Not pre-registered:</span> ${esc(r.memo_error || "no signature")} · <a href="/verdict.html?id=${esc(r.id)}">details</a></div>`;
+  if (reg === "unconfirmed")
+    return `<div class="chain"><span class="warn">Not pre-registered yet: excluded from the scorecard until the memo is confirmed.</span> The memo transaction was sent but was not confirmed when the verdict was stored; the scheduled job checks it again within 15 minutes${tx} · <a href="/verdict.html?id=${esc(r.id)}">details</a></div>`;
+  return `<div class="chain"><span class="warn">Not pre-registered: excluded from the scorecard.</span> Reason: ${esc(r.memo_error || "no memo transaction")}${tx} · <a href="/verdict.html?id=${esc(r.id)}">details</a></div>`;
 }

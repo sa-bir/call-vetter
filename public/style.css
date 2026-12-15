@@ -76,7 +76,7 @@ td.num, th.num { text-align: right; font-family: var(--mono); }
 .stat b { display: block; font-size: 22px; font-family: var(--mono); }
 .stat span { color: var(--muted); font-size: 12px; }
 .o-right { color: var(--pass); } .o-wrong { color: var(--avoid); } .o-flat { color: var(--watch); }
-.o-not_scored, .o-too_early, .o-no_price, .o-pending, .o-missed { color: var(--muted); }
+.o-not_scored, .o-too_early, .o-no_price, .o-pending, .o-missed, .o-excluded, .o-repeat { color: var(--muted); }
 .filters { display: flex; gap: 8px; margin: 0 0 14px; flex-wrap: wrap; }
 .filters a { padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); text-decoration: none; font-size: 13px; }
 .filters a.on { color: var(--text); border-color: var(--accent); }

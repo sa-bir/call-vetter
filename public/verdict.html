@@ -17,7 +17,7 @@
 <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-<nav class="suite" aria-label="Akratos tools" style="display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:6px 16px;font:12px/1.5 system-ui,-apple-system,sans-serif;background:#07090d;color:#8b93a1;border-bottom:1px solid #1c2129"><span>Akratos tools for Solana callers:</span><a href="https://caller-scorecard.sabirweb3.workers.dev/">Caller Scorecard</a> · <a href="https://fill-audit.sabirweb3.workers.dev/">Fill Audit</a> · <b aria-current="page">Call Vetter</b><a href="https://t.me/agentakratos_bot" style="margin-left:auto">Akratos bot ↗</a></nav><style>.suite a{color:#c9d1d9;text-decoration:none}.suite a:hover{text-decoration:underline}.suite b{color:#fff;font-weight:600}</style>
+<nav class="suite" aria-label="Other Akratos projects" style="display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:6px 16px;font:12px/1.5 system-ui,-apple-system,sans-serif;background:#07090d;color:#8b93a1;border-bottom:1px solid #1c2129"><span>Also by Akratos (separate projects):</span><a href="https://caller-scorecard.sabirweb3.workers.dev/">Caller Scorecard</a> · <a href="https://fill-audit.sabirweb3.workers.dev/">Fill Audit</a><a href="https://t.me/agentakratos_bot" style="margin-left:auto">Akratos bot ↗</a></nav><style>.suite a{color:#c9d1d9;text-decoration:none}.suite a:hover{text-decoration:underline}.suite b{color:#fff;font-weight:600}</style>
 <div class="wrap">
   <header class="top">
     <a class="brand" href="/">Call Vetter <span>by Akratos</span></a>
@@ -27,42 +27,51 @@
   <div class="card">
     <h3>Verify it yourself</h3>
     <ul class="steps" id="verify"></ul>
-    <p class="muted" style="font-size:13px;margin-bottom:0">Your browser hashes the stored record (SHA-256 of its canonical JSON), reads the memo transaction straight from Solana devnet, and checks that the memo carries the same hash and that the block time is not later than the verdict was shown.</p>
+    <p class="muted" style="font-size:13px;margin-bottom:0">Everything on this page is drawn from the stored record itself. Your browser hashes that record (SHA-256 of its canonical JSON), reads the memo transaction straight from Solana devnet, and checks that the memo carries the same hash, that it was signed by the vetter's key, and that its block time is within two minutes of the time in the record. It also re-hashes the tool data below and compares it with the hash inside the record, so the data the numbers were checked against is covered by the same memo. "matched" in the numbers table is the server's check; with that data you can redo it.</p>
   </div>
   <div class="card"><h3>Data the agent pulled</h3><ul class="steps" id="steps"></ul></div>
   <details class="card"><summary class="muted">Stored record (exactly what was hashed)</summary><pre class="mono" id="raw" style="white-space:pre-wrap"></pre></details>
   <footer>Data provided by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a>. Not financial advice.</footer>
 </div>
 <script type="module">
-import { $, esc, verdictCard, chainBlock } from "/common.js";
+import { $, esc, verdictCard, chainBlock, canonicalJson, sha256Hex, registrationOf } from "/common.js";
 const id = new URLSearchParams(location.search).get("id");
 const r = await fetch(`/api/verdicts/${encodeURIComponent(id)}`).then((x) => x.json());
 if (r.error) { $("#card").textContent = r.error; throw new Error(r.error); }
-const v = r.verdict;
+// Render what is hashed: the record string, not a second copy the server could have changed.
+const v = JSON.parse(r.record_json);
+const reg = registrationOf(r);
 $("#card").className = `card verdict ${v.decision}`;
-$("#card").innerHTML = verdictCard(v, { unverified: v.unverified_numbers, model_decision: v.model_decision, model_confidence: v.model_confidence }) + chainBlock(r) + `<p class="muted" style="font-size:13px">Made ${esc(new Date(v.created_at).toLocaleString())} · ${esc(v.model)} · data ${esc(v.data_source)}${v.channel ? " · channel " + esc(v.channel) : ""}</p>`;
+$("#card").innerHTML = verdictCard(v, { unverified: v.unverified_numbers, model_decision: v.model_decision, model_confidence: v.model_confidence }) + chainBlock(r) + `<p class="muted" style="font-size:13px">Made ${esc(new Date(v.created_at).toLocaleString())} · ${esc(v.model)} · data ${esc(v.data_source)} · ${v.source === "auto" ? "picked by the vetter (" + esc((v.channel || "auto").replace(/^auto:\s*/, "")) + ")" : "submitted by a user"}</p>`;
 $("#raw").textContent = r.record_json;
-$("#steps").innerHTML = (r.steps || []).map((s) => `<li class="${s.ok ? "ok" : "err"}"><span class="dot"></span><div><div class="tool">${esc(s.tool)}</div><div class="ep">GET /onchain${esc(s.endpoint)}</div><div class="hl">${esc(s.headline)}</div></div><span class="ms">${s.ms} ms</span></li>`).join("");
+$("#steps").innerHTML = (r.steps || []).map((s) => `<li class="${s.ok ? "ok" : "err"}"><span class="dot"></span><div><div class="tool">${esc(s.tool)}</div><div class="ep">GET /onchain${esc(s.endpoint)}</div><div class="hl">${esc(s.headline)}</div>${s.facts !== undefined ? `<details><summary class="muted" style="font-size:12px">data returned to the agent</summary><pre class="mono" style="white-space:pre-wrap;font-size:11px">${esc(JSON.stringify(s.facts, null, 1))}</pre></details>` : ""}</div><span class="ms">${s.ms} ms</span></li>`).join("");
 
 const out = $("#verify");
 const line = (ok, text) => out.insertAdjacentHTML("beforeend", `<li class="${ok === null ? "note" : ok ? "ok" : "err"}"><span class="dot"></span><div class="hl">${text}</div><span></span></li>`);
-const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(r.record_json));
-const hash = [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+const hash = await sha256Hex(r.record_json);
 line(hash === r.hash, `SHA-256 of the record: <span class="mono">${hash}</span>`);
 const memoHash = (r.memo.match(/h=([0-9a-f]{64})/) || [])[1];
 line(memoHash === hash, `Memo commits to the same hash`);
-if (!r.signature) line(false, "No memo transaction was sent for this verdict.");
-else {
+if (v.facts_sha256) {
+  const fh = await sha256Hex(canonicalJson((r.steps || []).map((s) => ({ tool: s.tool, input: s.input, ok: s.ok, facts: s.facts }))));
+  line(fh === v.facts_sha256, `Tool data below hashes to the value inside the record: <span class="mono">${fh.slice(0, 16)}…</span>`);
+} else line(null, "This verdict was made before tool data was stored with it: the numbers check cannot be redone here.");
+if (reg === "none") line(false, `Not pre-registered: excluded from the scorecard. Reason: ${esc(r.memo_error || "no memo transaction was sent")}.`);
+if (reg === "unconfirmed") line(null, "The memo transaction was sent but not confirmed when the verdict was stored. It is excluded from the scorecard until the scheduled job sees it confirmed.");
+if (r.signature) {
   try {
+    const signer = await fetch("/api/health").then((x) => x.json()).then((x) => x.memo_signer).catch(() => null);
     const rpc = r.explorer_url.includes("cluster=devnet") ? "https://api.devnet.solana.com" : r.explorer_url.includes("cluster=testnet") ? "https://api.testnet.solana.com" : "https://api.mainnet-beta.solana.com";
     const tx = await fetch(rpc, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getTransaction", params: [r.signature, { encoding: "json", maxSupportedTransactionVersion: 0, commitment: "confirmed" }] }) }).then((x) => x.json());
     const t = tx.result;
     if (!t) line(false, "Transaction not found on the cluster (yet).");
     else {
       const logs = (t.meta?.logMessages || []).join("\n");
-      line(logs.includes(r.memo), `Onchain memo text matches the stored memo`);
+      line(!t.meta?.err && logs.includes(r.memo), `Onchain memo text matches the stored memo`);
+      const payer = t.transaction?.message?.accountKeys?.[0];
+      line(signer ? payer === signer : null, `Signed by <span class="mono">${esc(payer || "?")}</span>${signer ? (payer === signer ? " (the vetter's memo key, as published at /api/health)" : ` (NOT the vetter's memo key ${esc(signer)})`) : " (could not read the vetter's key from /api/health to compare)"}`);
       const bt = t.blockTime * 1000, made = Date.parse(v.created_at);
-      line(bt >= made - 5000 && bt - made < 120000, `Block time ${new Date(bt).toISOString()} (verdict made ${v.created_at})`);
+      line(bt >= made - 5000 && bt - made < 120000, `Block time ${new Date(bt).toISOString()} (verdict made ${esc(v.created_at)})`);
     }
   } catch (e) { line(false, "Could not reach Solana RPC: " + esc(e.message)); }
 }

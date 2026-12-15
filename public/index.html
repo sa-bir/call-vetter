@@ -8,17 +8,17 @@
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://call-vetter.sabirweb3.workers.dev/">
 <meta property="og:title" content="Call Vetter: an AI agent that can say “I don't know”">
-<meta property="og:description" content="Vets a Solana token call with CoinGecko onchain data, checks every number it cites, and pre-registers each verdict on Solana before the outcome is known.">
+<meta property="og:description" content="Vets a Solana token call with CoinGecko onchain data, checks the numbers it cites against that data, and writes each verdict to Solana before the outcome is known.">
 <meta property="og:image" content="https://call-vetter.sabirweb3.workers.dev/og.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Call Vetter: an AI agent that can say “I don't know”">
-<meta name="twitter:description" content="Vets a Solana token call with CoinGecko onchain data, checks every number it cites, and pre-registers each verdict on Solana before the outcome is known.">
+<meta name="twitter:description" content="Vets a Solana token call with CoinGecko onchain data, checks the numbers it cites against that data, and writes each verdict to Solana before the outcome is known.">
 <meta name="twitter:image" content="https://call-vetter.sabirweb3.workers.dev/og.jpg">
-<meta name="description" content="An AI agent that vets Solana token calls with CoinGecko onchain data, abstains when the data is thin, and pre-registers every verdict on Solana." />
+<meta name="description" content="An AI agent that vets Solana token calls with CoinGecko onchain data, abstains when the data is thin, and writes each verdict to Solana before the outcome is known." />
 <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-<nav class="suite" aria-label="Akratos tools" style="display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:6px 16px;font:12px/1.5 system-ui,-apple-system,sans-serif;background:#07090d;color:#8b93a1;border-bottom:1px solid #1c2129"><span>Akratos tools for Solana callers:</span><a href="https://caller-scorecard.sabirweb3.workers.dev/">Caller Scorecard</a> · <a href="https://fill-audit.sabirweb3.workers.dev/">Fill Audit</a> · <b aria-current="page">Call Vetter</b><a href="https://t.me/agentakratos_bot" style="margin-left:auto">Akratos bot ↗</a></nav><style>.suite a{color:#c9d1d9;text-decoration:none}.suite a:hover{text-decoration:underline}.suite b{color:#fff;font-weight:600}</style>
+<nav class="suite" aria-label="Other Akratos projects" style="display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center;padding:6px 16px;font:12px/1.5 system-ui,-apple-system,sans-serif;background:#07090d;color:#8b93a1;border-bottom:1px solid #1c2129"><span>Also by Akratos (separate projects):</span><a href="https://caller-scorecard.sabirweb3.workers.dev/">Caller Scorecard</a> · <a href="https://fill-audit.sabirweb3.workers.dev/">Fill Audit</a><a href="https://t.me/agentakratos_bot" style="margin-left:auto">Akratos bot ↗</a></nav><style>.suite a{color:#c9d1d9;text-decoration:none}.suite a:hover{text-decoration:underline}.suite b{color:#fff;font-weight:600}</style>
 <div class="wrap">
   <header class="top">
     <a class="brand" href="/">Call Vetter <span>by Akratos</span></a>
@@ -26,12 +26,12 @@
   </header>
 
   <h1>Should you follow that call?</h1>
-  <p class="lede">Paste a Solana token mint from a call channel. An AI agent pulls liquidity, holders, authorities, order flow and candles from CoinGecko, says <b>pass</b>, <b>watch</b>, <b>avoid</b> — or <b>abstain</b> when the data can't support a call — and writes the verdict to Solana <i>before</i> showing it, so its track record can't be edited.</p>
+  <p class="lede">Paste a Solana token mint from a call channel. An AI agent pulls liquidity, holders, authorities, order flow and candles from CoinGecko and gives one of four answers: <b>pass</b>, <b>watch</b>, <b>avoid</b>, or <b>abstain</b> when the data can't support a call. The verdict is written to Solana <i>before the outcome is known</i>, and you see it only after that memo attempt. Only verdicts with a memo are listed and scored on the <a href="/scorecard.html">scorecard</a>, so the track record can't be edited.</p>
 
   <div class="card">
     <form class="vet" id="f">
       <input class="mint" id="mint" placeholder="Token mint, e.g. DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263" autocomplete="off" spellcheck="false" required />
-      <input id="channel" placeholder="Channel (optional)" maxlength="80" />
+      <input id="channel" placeholder="Channel (optional, not stored)" maxlength="80" />
       <button id="go">Vet call</button>
     </form>
     <div class="examples">Try:
@@ -51,7 +51,7 @@
 
   <footer>
     Market data provided by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a> (onchain DEX API).
-    Verdicts are pre-registered on Solana devnet with the SPL Memo program.
+    Verdicts are pre-registered on Solana devnet with the SPL Memo program; a verdict whose memo is not confirmed is marked as such and left off the scorecard.
     Not financial advice: this is a risk screen with a public track record, and it can be wrong.
   </footer>
 </div>

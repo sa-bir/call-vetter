@@ -20,11 +20,13 @@ function onEvent(e) {
   else if (e.type === "thinking") addStep("t" + n++, "note", "agent", "", e.text);
   else if (e.type === "tool_call") addStep(e.id, "run", e.tool, "", Object.keys(e.input || {}).length ? JSON.stringify(e.input) : "");
   else if (e.type === "tool_result") addStep(e.id, e.ok ? "ok" : "err", e.tool, "/onchain" + e.endpoint, e.headline, e.ms);
+  else if (e.type === "registering") addStep("reg", "run", "solana memo", "", "the agent has decided; writing the verdict's hash to Solana devnet before showing it…");
+  // The server sends the verdict only after the memo attempt has finished.
   else if (e.type === "verdict") addStep("v", "ok", "submit_verdict", "", `${e.verdict.decision} @ ${e.verdict.confidence.toFixed(2)}${e.verdict.adjustments.length ? " (adjusted by code checks)" : ""}`);
-  else if (e.type === "registering") addStep("reg", "run", "solana memo", "", "pre-registering on devnet before showing the verdict…");
   else if (e.type === "registered") {
-    if (items.has("reg")) addStep("reg", e.signature ? "ok" : "err", "solana memo", "", e.signature ? `tx ${e.signature.slice(0, 16)}…` : e.memo_error);
-    if (e.reused) addStep("reuse", "note", "cache", "", "This mint was vetted minutes ago; showing that pre-registered verdict.");
+    if (items.has("reg"))
+      addStep("reg", e.registration === "confirmed" ? "ok" : "err", "solana memo", "", e.registration === "confirmed" ? `confirmed: tx ${e.signature.slice(0, 16)}…` : e.registration === "unconfirmed" ? `sent, not confirmed yet: tx ${e.signature.slice(0, 16)}…` : `no memo: ${e.memo_error}`);
+    if (e.reused) addStep("reuse", "note", "cache", "", "This mint was vetted minutes ago; showing that stored verdict.");
     const v = { ...e.verdict };
     const card = $("#verdict");
     card.className = `card verdict ${v.decision}`;
