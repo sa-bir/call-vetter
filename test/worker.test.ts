@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import worker, { MEMO_EXPIRED_AFTER_MS, UNKNOWN_TOKEN, USER_VETS_KEY, bumpCounter, corsFor, factsForHash, getVerdict, listVerdicts, originAllowed, recheckMemos, registrationOf, vet, type Env } from "../src/index.js";
+import { MEMO_EXPIRED_AFTER_MS, UNKNOWN_TOKEN, USER_VETS_KEY } from "../src/constants.js";
+import * as entry from "../src/index.js";
+import worker, { bumpCounter, corsFor, factsForHash, getVerdict, listVerdicts, originAllowed, recheckMemos, registrationOf, vet, type Env } from "../src/index.js";
 import { canonicalJson, parseMemo, sha256Hex } from "../src/memo.js";
 import { MCP_TOOLS } from "../src/mcp.js";
 import { MEMO_PENDING } from "../src/solana.js";
@@ -15,6 +17,15 @@ const ctx = { waitUntil() {}, passThroughOnException() {} } as any;
 const post = (path: string, body: unknown, headers: Record<string, string> = {}) => new Request(`https://vetter.example${path}`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json", ...headers } });
 
 afterEach(() => vi.unstubAllGlobals());
+
+describe("entry module", () => {
+  it("exports only functions, classes and the default handler (the Workers runtime refuses anything else)", () => {
+    for (const [name, value] of Object.entries(entry)) {
+      if (name === "default") expect(Object.keys(value as object).sort()).toEqual(["fetch", "scheduled"]);
+      else expect(typeof value, name).toBe("function");
+    }
+  });
+});
 
 describe("vet", () => {
   it("runs the agent, pre-registers the memo, stores a verifiable record, lists and scores it", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { runAgent, type AgentEvent } from "../src/agent.js";
+import { MAX_DATA_CALLS, MAX_TURNS, runAgent, type AgentEvent } from "../src/agent.js";
 import { CoinGecko, cgConfigFromEnv } from "../src/coingecko.js";
 import { BONK, BONK_POOL, fixtureFetch, scriptedModel, tu } from "./helpers.js";
 
@@ -84,5 +84,31 @@ describe("agent loop", () => {
     const r = await runAgent(m.create, cg(), { mint: BONK }, { model: "x" });
     expect(r.runs[0].ok).toBe(false);
     expect(m.calls[1].messages.at(-1).content[0].is_error).toBe(true);
+  });
+
+  it("reports the model that answered and never runs past 8 turns or 8 data calls, whatever it is asked", async () => {
+    const m = scriptedModel([[{ type: "text", text: "hmm" }]]);
+    const create = async (p: any) => ({ ...(await m.create(p)), model: "claude-other-1" });
+    const r = await runAgent(create, cg(), { mint: BONK }, { model: "claude-sonnet-5-5", maxTurns: 50, maxDataCalls: 50 });
+    expect(m.calls.length).toBe(MAX_TURNS);
+    expect(MAX_TURNS).toBe(8);
+    expect(MAX_DATA_CALLS).toBe(8);
+    expect(r.model).toBe("claude-other-1");
+    expect(m.calls[0].model).toBe("claude-sonnet-5-5");
+    // Without a model name in the response, the configured one is recorded.
+    expect((await runAgent(scriptedModel([[{ type: "text", text: "x" }]]).create, cg(), { mint: BONK }, { model: "configured", maxTurns: 1 })).model).toBe("configured");
+  });
+
+  it("a pass that skipped get_token_security comes back as watch, with the liquidity it saw", async () => {
+    const m = scriptedModel([
+      [tu("a", "get_token"), tu("b", "get_token_pools")],
+      [tu("c", "submit_verdict", { decision: "pass", confidence: 0.8, key_risks: [], key_positives: ["deep liquidity"], numbers_used: [{ label: "liquidity", value: 1250000, source: "get_token" }], rationale: "Liquid." })],
+    ]);
+    const r = await runAgent(m.create, cg(), { mint: BONK }, { model: "x" });
+    expect(r.verdict.model_decision).toBe("pass");
+    expect(r.verdict.decision).toBe("watch");
+    expect(r.verdict.adjustments.join(" ")).toMatch(/get_token_security returned no data/);
+    expect(r.liquidityAtVerdict).toBe(1250000);
+    expect(r.tokenFound).toBe(true);
   });
 });

@@ -11,6 +11,10 @@ import { DEFAULT_VET_EVERY_HOURS, isVetSlot, runAutoVets, slotFirstList } from "
 import { sendMemo, signerFromSecret, signatureStates, clusterOf, DEFAULT_RPC, MEMO_PENDING } from "./solana.js";
 import { isSolanaAddress } from "./tools.js";
 import { handleMcp } from "./mcp.js";
+import { MEMO_EXPIRED_AFTER_MS, UNKNOWN_TOKEN, USER_VETS_KEY } from "./constants.js";
+
+// Note: this is the Worker's entry module, and the runtime accepts only handlers, functions and
+// classes as its named exports. Exported constants live in ./constants.ts.
 
 export interface Env {
   DB: D1Database;
@@ -182,8 +186,6 @@ async function ipLimited(env: Env, req: Request): Promise<boolean> {
   return (await bumpCounter(env.DB, ip, now - (now % 3600))) > limit;
 }
 
-/** Vets started for users today (UTC), all addresses together. The key cannot collide with an IP address. */
-export const USER_VETS_KEY = "user-vets/utc-day";
 async function dailyCapReached(env: Env): Promise<boolean> {
   const cap = Number(env.USER_VETS_PER_DAY || 60);
   const now = nowSec();
@@ -220,8 +222,6 @@ export class HttpError extends Error {
     super(message);
   }
 }
-
-export const UNKNOWN_TOKEN = "unknown token: CoinGecko has no record of this mint on Solana. Nothing was run or stored.";
 
 /** The token's CoinGecko record, or a 404/502 error. One cached call; made before any model call. */
 async function knownToken(cg: CoinGecko, mint: string): Promise<any> {
@@ -544,9 +544,6 @@ async function health(env: Env) {
 }
 
 // ---------- cron: snapshots + the vetter's own calls ----------
-
-/** A memo still unconfirmed this long after it was sent has expired (a blockhash lives about 90 seconds). */
-export const MEMO_EXPIRED_AFTER_MS = 10 * 60_000;
 
 /**
  * Re-check memos that were sent but not seen confirmed when the verdict was stored: one RPC call
