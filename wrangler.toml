@@ -19,16 +19,22 @@ migrations_dir = "migrations"
 [vars]
 ANTHROPIC_MODEL = "claude-sonnet-5-5"
 ANTHROPIC_EFFORT = "medium"
+# Vets started by visitors (web page, API, MCP): per IP address per clock hour, and for all
+# addresses together per UTC day. Both are counted atomically in D1.
 VET_RATE_LIMIT_PER_HOUR = "10"
+USER_VETS_PER_DAY = "60"
 VET_DEDUPE_MINUTES = "10"
-# The vetter's own calls (cron): at most this many per vet run and per rolling 24 hours, one
-# vet run every AUTO_VET_EVERY_HOURS UTC hours. AUTO_VETS_PER_DAY = "0" turns them off.
-AUTO_VETS_PER_RUN = "2"
+# The vetter's own calls (cron): one vet run every AUTO_VET_EVERY_HOURS UTC hours, at most
+# AUTO_VETS_PER_DAY per UTC day. AUTO_VETS_PER_DAY = "0" (or AUTO_VETS_PER_RUN = "0") turns them off.
+# AUTO_VETS_PER_RUN above 1 has no effect: the code vets at most ONE token per invocation, because
+# a second vet would use the subrequests (50 per invocation on the free plan) the memo needs.
+AUTO_VETS_PER_RUN = "1"
 AUTO_VETS_PER_DAY = "12"
-AUTO_VET_EVERY_HOURS = "4"
+AUTO_VET_EVERY_HOURS = "2"
 
-# Every 15 minutes: take due +1h/+24h price snapshots; in the first slot of every 4th UTC hour
-# also vet up to AUTO_VETS_PER_RUN new Solana tokens (src/autovet.ts).
+# Every 15 minutes. In the first slot of every 2nd UTC hour: vet one new Solana token first
+# (src/autovet.ts). Then, in every run: take due +1h/+24h price snapshots and re-check memos that
+# were sent but not yet confirmed.
 [triggers]
 crons = ["*/15 * * * *"]
 
@@ -39,5 +45,6 @@ enabled = true
 #   npx wrangler secret put ANTHROPIC_API_KEY
 #   npx wrangler secret put COINGECKO_API_KEY          (or COINGECKO_PRO_API_KEY)
 #   npx wrangler secret put VETTER_SOLANA_SECRET_KEY
-#   npx wrangler secret put SOLANA_RPC_URL             (a devnet RPC that serves Cloudflare, e.g. https://devnet.helius-rpc.com/?api-key=...; default api.devnet.solana.com refuses Workers)
-#   npx wrangler secret put VET_API_TOKEN              (optional: lets the bot skip the per-IP limit)
+#   npx wrangler secret put SOLANA_RPC_URL             (required: a devnet RPC that serves Cloudflare, e.g. https://devnet.helius-rpc.com/?api-key=...; the default api.devnet.solana.com refuses Workers, and then no verdict gets a memo)
+#   npx wrangler secret put VET_API_TOKEN              (optional: lets the bot skip the per-IP limit and the daily user cap)
+# Optional var: ALLOWED_ORIGINS = "https://example.com"  (other sites whose pages may POST /api/vet and /mcp; default none)
