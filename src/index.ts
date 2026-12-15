@@ -2,7 +2,7 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import { runAgent, type AgentEvent, type CreateMessage } from "./agent.js";
-import { CoinGecko, cgConfigFromEnv, multiPrices, type JsonCache } from "./coingecko.js";
+import { CoinGecko, cgConfigFromEnv, memoryCache, multiPrices, type JsonCache } from "./coingecko.js";
 import { memoText, recordHash, canonicalJson, type VerdictRecord } from "./memo.js";
 import { scoreVerdict, summarize } from "./scorecard.js";
 import { sendMemo, signerFromSecret, clusterOf, DEFAULT_RPC } from "./solana.js";
@@ -30,6 +30,7 @@ const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "acces
 const json = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status, headers: JSON_HEADERS });
 
 function workersCache(): JsonCache {
+  if (typeof caches === "undefined") return memoryCache(); // outside Workers (tests)
   const c = (caches as any).default as Cache;
   return {
     async get(k) {

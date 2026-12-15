@@ -81,7 +81,7 @@ export function parseVerdict(input: unknown): Verdict | string {
     : [];
   return {
     decision: v.decision as Decision,
-    confidence: Math.min(1, Math.max(0, c > 1 && c <= 100 ? c / 100 : c)),
+    confidence: Math.min(1, Math.max(0, c >= 2 && c <= 100 ? c / 100 : c)),
     key_risks: strList(v.key_risks),
     key_positives: strList(v.key_positives),
     numbers_used: nums,
