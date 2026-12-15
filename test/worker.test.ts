@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker, { listVerdicts, vet, getVerdict, type Env } from "../src/index.js";
 import { canonicalJson, parseMemo, sha256Hex } from "../src/memo.js";
-import { BONK, fakeD1, fixtureFetch, scriptedModel, tu } from "./helpers.js";
+import { BONK, fixtureFetch, scriptedModel, tu } from "./helpers.js";
+import { sqlD1 } from "./d1.js";
 import { getBase58Decoder } from "@solana/kit";
 
 async function secret() {
@@ -23,7 +24,8 @@ describe("worker", () => {
   it("vet: runs the agent, pre-registers the memo, stores a verifiable record, scores it", async () => {
     const log: string[] = [];
     vi.stubGlobal("fetch", fixtureFetch(log));
-    const { db, verdicts } = fakeD1();
+    const { db, rows } = await sqlD1();
+    const verdicts = () => rows();
     const env = { DB: db, VETTER_SOLANA_SECRET_KEY: await secret(), COINGECKO_API_KEY: "demo" } as unknown as Env;
     const events: any[] = [];
     const out = await vet(env, { mint: BONK }, (e) => void events.push(e), model().create);
@@ -31,10 +33,12 @@ describe("worker", () => {
     expect(out.signature).toBeTruthy();
     expect(out.explorer_url).toContain("?cluster=devnet");
     expect(out.memo_error).toBeNull();
-    expect(verdicts.length).toBe(1);
+    expect(verdicts().length).toBe(1);
+    expect(verdicts()[0]).toMatchObject({ source: "user", channel: null, snap_24h_status: null });
     // The memo commits to the stored record.
     const memo = parseMemo(out.memo)!;
-    expect(memo.hash).toBe(await sha256Hex(verdicts[0].record_json));
+    expect(memo.hash).toBe(await sha256Hex(verdicts()[0].record_json));
+    expect(JSON.parse(verdicts()[0].record_json).source).toBe("user");
     expect(memo.decision).toBe("watch");
     expect(new Set(events.map((e) => e.type))).toEqual(new Set(["start", "tool_call", "tool_result", "verdict", "registering", "registered"]));
     expect(events.at(-1).type).toBe("registered");
@@ -45,13 +49,15 @@ describe("worker", () => {
     const one = await getVerdict(env, out.id);
     expect(canonicalJson(JSON.parse(one!.record_json))).toBe(one!.record_json);
     const list = await listVerdicts(env);
-    expect(list.verdicts[0].score.outcome).toBe("not_scored");
+    expect(list.verdicts[0].score.outcome).toBe("pending");
+    expect(list.verdicts[0].h1.outcome).toBe("pending");
+    expect(list.summary.total).toBe(1);
     expect(list.attribution).toMatch(/CoinGecko/);
   });
 
   it("stores the verdict with memo_error when no signer is set", async () => {
     vi.stubGlobal("fetch", fixtureFetch());
-    const { db } = fakeD1();
+    const { db } = await sqlD1();
     const out = await vet({ DB: db } as unknown as Env, { mint: BONK }, () => {}, model().create);
     expect(out.signature).toBeNull();
     expect(out.memo_error).toMatch(/not set/);
@@ -59,7 +65,7 @@ describe("worker", () => {
 
   it("HTTP: validates input, dedupes, serves MCP tools/list", async () => {
     vi.stubGlobal("fetch", fixtureFetch());
-    const { db } = fakeD1();
+    const { db } = await sqlD1();
     const env = { DB: db, ASSETS: { fetch: async () => new Response("asset") } } as unknown as Env;
     const ctx = { waitUntil() {}, passThroughOnException() {} } as any;
     const bad = await worker.fetch(new Request("https://x/api/vet", { method: "POST", body: JSON.stringify({ mint: "nope" }) }), env, ctx);

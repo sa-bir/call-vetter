@@ -1,0 +1,195 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  MAJOR_MINTS,
+  autoVetAllowance,
+  freshCandidates,
+  isVetSlot,
+  pickAutoCandidates,
+  poolCandidate,
+  trendingCandidates,
+  type Candidate,
+} from "../src/autovet.js";
+import { runScheduled, listVerdicts, type Env } from "../src/index.js";
+import { fixtureFetch, fx, scriptedModel, tu } from "./helpers.js";
+import { sqlD1 } from "./d1.js";
+
+// Fixtures recorded with curl from api.geckoterminal.com at this time.
+const NOW = Date.parse("2026-12-15T05:29:45Z");
+const G20 = "97L5CAhZmwkavuw5HoCdKWSkZtZKR9PKBDVBXYPbnuQp"; // most 1h volume among 10-120 min pools
+const TENEO = "C2siKYLrzsHKfZX84MjLbr1yUch4uCsBN3vTiuKqLgZd";
+const TWO = "7jHGjfwer6d7eMjvPuHJdxpRxsQk7TDZ7BxVyHEFpump"; // #1 trending
+const SKYNET = "2s9ycNwMgVCB4SWtXmTu14w1ospd88MVYZdHLVEHLdVC";
+const WSOL = "So11111111111111111111111111111111111111112";
+const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+
+const fresh = () => freshCandidates([fx("auto_new_pools_p10.json"), fx("auto_trending_5m.json")], NOW);
+const trending = () => trendingCandidates(fx("auto_trending.json"), NOW);
+
+const pool = (base: string, quote: string, extra: any = {}) => ({
+  attributes: { address: "Pool1111111111111111111111111111111111111111", name: "X / Y", pool_created_at: new Date(NOW - 30 * 60000).toISOString(), reserve_in_usd: "20000", volume_usd: { h1: "9000" }, transactions: { h1: { buys: 40, sells: 30 } }, ...extra },
+  relationships: { base_token: { data: { id: `solana_${base}` } }, quote_token: { data: { id: `solana_${quote}` } } },
+});
+
+describe("candidate selection", () => {
+  it("takes the pool's non-major token and never a major", () => {
+    expect(poolCandidate(pool(G20, WSOL), NOW, "auto: new pool")).toMatchObject({ mint: G20, pool_age_minutes: 30, txns_h1: 70, volume_h1_usd: 9000, liquidity_usd: 20000 });
+    expect(poolCandidate(pool(WSOL, G20), NOW, "auto: trending")!.mint).toBe(G20);
+    expect(poolCandidate(pool(WSOL, USDC), NOW, "auto: trending")).toBeNull();
+    for (const c of [...fresh(), ...trending()]) expect(MAJOR_MINTS.has(c.mint)).toBe(false);
+    // TRUMP / USDC is trending in the fixture: both sides are majors, so it is skipped.
+    expect(trending().some((c) => c.name.startsWith("TRUMP"))).toBe(false);
+  });
+
+  it("fresh: 10-120 minute old pools with 50+ trades and $5k+ volume in the last hour, by volume", () => {
+    const f = fresh();
+    expect(f.length).toBeGreaterThan(3);
+    expect(f[0]).toMatchObject({ mint: G20, channel: "auto: new pool" });
+    expect(f[1].mint).toBe(TENEO);
+    for (const c of f) {
+      expect(c.pool_age_minutes!).toBeGreaterThanOrEqual(10);
+      expect(c.pool_age_minutes!).toBeLessThanOrEqual(120);
+      expect(c.txns_h1!).toBeGreaterThanOrEqual(50);
+      expect(c.volume_h1_usd!).toBeGreaterThanOrEqual(5000);
+    }
+    for (let i = 1; i < f.length; i++) expect(f[i - 1].volume_h1_usd!).toBeGreaterThanOrEqual(f[i].volume_h1_usd!);
+    // new_pools page 10 is only minutes old: none of its pools qualify yet.
+    expect(freshCandidates([fx("auto_new_pools_p10.json")], NOW)).toEqual([]);
+    expect(freshCandidates([pool(G20, WSOL, { pool_created_at: new Date(NOW - 5 * 60000).toISOString() })], NOW)).toEqual([]);
+    expect(freshCandidates([pool(G20, WSOL, { pool_created_at: new Date(NOW - 3 * 3600000).toISOString() })], NOW)).toEqual([]);
+    expect(freshCandidates([pool(G20, WSOL, { transactions: { h1: { buys: 10, sells: 5 } } })], NOW)).toEqual([]);
+  });
+
+  it("trending: CoinGecko rank order, $10k+ liquidity", () => {
+    const t = trending();
+    expect(t[0]).toMatchObject({ mint: TWO, channel: "auto: trending" });
+    expect(t[1].mint).toBe(SKYNET);
+    for (const c of t) expect(c.liquidity_usd!).toBeGreaterThanOrEqual(10000);
+  });
+
+  it("alternates fresh and trending, skips anything vetted before, fills from the other list", () => {
+    expect(pickAutoCandidates(fresh(), trending(), new Set(), 2).map((c) => [c.mint, c.channel])).toEqual([
+      [G20, "auto: new pool"],
+      [TWO, "auto: trending"],
+    ]);
+    expect(pickAutoCandidates(fresh(), trending(), new Set([G20, TWO]), 2).map((c) => c.mint)).toEqual([TENEO, SKYNET]);
+    expect(pickAutoCandidates([], trending(), new Set(), 2).map((c) => c.mint)).toEqual([TWO, SKYNET]);
+    expect(pickAutoCandidates([], [], new Set(), 2)).toEqual([]);
+    // The same token in both lists is picked once.
+    const dup: Candidate = { ...trending()[0], channel: "auto: new pool" };
+    expect(pickAutoCandidates([dup], trending(), new Set(), 3).map((c) => c.mint)).toEqual([TWO, SKYNET, trending()[2].mint]);
+  });
+
+  it("budget: per run, per rolling day, and the vet slots", () => {
+    expect(autoVetAllowance(2, 12, 0)).toBe(2);
+    expect(autoVetAllowance(2, 12, 11)).toBe(1);
+    expect(autoVetAllowance(2, 12, 12)).toBe(0);
+    expect(autoVetAllowance(2, 12, 40)).toBe(0);
+    expect(autoVetAllowance(2, 0, 0)).toBe(0);
+    expect(autoVetAllowance(NaN, 12, 0)).toBe(0);
+    expect(isVetSlot(Date.parse("2026-12-15T04:00:00Z"), 4)).toBe(true);
+    expect(isVetSlot(Date.parse("2026-12-15T04:14:59Z"), 4)).toBe(true);
+    expect(isVetSlot(Date.parse("2026-12-15T04:15:00Z"), 4)).toBe(false);
+    expect(isVetSlot(Date.parse("2026-12-15T06:00:00Z"), 4)).toBe(false);
+    expect(isVetSlot(Date.parse("2026-12-15T06:00:00Z"), 2)).toBe(true);
+  });
+});
+
+// ---------- the cron end to end: same pipeline as a user vet ----------
+
+function cronFetch(log: string[]) {
+  const base = fixtureFetch(log);
+  return async (input: any, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (/trending_pools\?.*duration=5m/.test(url)) return (log.push(url), new Response(JSON.stringify(fx("auto_trending_5m.json"))));
+    if (/new_pools\?page=10/.test(url)) return (log.push(url), new Response(JSON.stringify(fx("auto_new_pools_p10.json"))));
+    if (/trending_pools\?page=1$/.test(url)) return (log.push(url), new Response(JSON.stringify(fx("auto_trending.json"))));
+    return base(input, init);
+  };
+}
+
+const abstainModel = () =>
+  scriptedModel([[tu("a", "get_token")], [tu("v", "submit_verdict", { decision: "watch", confidence: 0.5, key_risks: ["new"], key_positives: [], numbers_used: [], rationale: "Too new." })]]);
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+async function cronEnv(extra: Partial<Env> = {}) {
+  const d = await sqlD1();
+  const env = { DB: d.db, COINGECKO_API_KEY: "demo", AUTO_VET_EVERY_HOURS: "1", ...extra } as unknown as Env;
+  return { d, env };
+}
+
+describe("scheduled run", () => {
+  it("in a vet slot: vets one fresh and one trending token as source auto, through the agent and memo flow", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    const log: string[] = [];
+    vi.stubGlobal("fetch", cronFetch(log));
+    const { d, env } = await cronEnv();
+    const m = abstainModel();
+    const out: any = await runScheduled(env, Date.parse("2026-12-15T05:00:00Z"), m.create);
+    expect(out.auto.errors).toEqual([]);
+    expect(out.auto.vetted.map((v: any) => [v.mint, v.channel])).toEqual([
+      [G20, "auto: new pool"],
+      [TWO, "auto: trending"],
+    ]);
+    const rows = d.rows("SELECT * FROM verdicts ORDER BY rowid");
+    expect(rows.map((r) => [r.mint, r.source, r.channel])).toEqual([
+      [G20, "auto", "auto: new pool"],
+      [TWO, "auto", "auto: trending"],
+    ]);
+    // The source and channel are inside the hashed record, not only in the table.
+    expect(JSON.parse(rows[0].record_json)).toMatchObject({ source: "auto", channel: "auto: new pool" });
+    // No signer in this env: stored with the memo error, like a user vet.
+    expect(rows[0].memo_error).toMatch(/not set/);
+    // The model was told the channel, as for a user call.
+    expect(JSON.stringify(m.calls[0].messages)).toContain("auto: new pool");
+    expect(log.filter((u) => /new_pools|trending_pools/.test(u)).length).toBeGreaterThanOrEqual(3);
+
+    // Filter: auto vs user.
+    const auto = await listVerdicts(env, 50, "auto");
+    expect(auto.verdicts).toHaveLength(2);
+    expect((await listVerdicts(env, 50, "user")).verdicts).toHaveLength(0);
+
+    // Next vet slot: both are now "vetted before", so the next two are picked.
+    const next: any = await runScheduled(env, Date.parse("2026-12-15T06:00:00Z"), m.create);
+    expect(next.auto.vetted.map((v: any) => v.mint)).toEqual([TENEO, SKYNET]);
+  });
+
+  it("respects the daily cap and skips tokens users already vetted", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    vi.stubGlobal("fetch", cronFetch([]));
+    const { d, env } = await cronEnv({ AUTO_VETS_PER_DAY: "3" } as any);
+    const ins = (id: string, mint: string, source: string, ageH: number) =>
+      d.raw.run(
+        `INSERT INTO verdicts (id, mint, decision, confidence, created_at, record_json, hash, memo, steps_json, source, snap_1h_status, snap_24h_status) VALUES (?, ?, 'pass', 0.5, ?, '{}', 'h', 'm', '[]', ?, 'ok', 'ok')`,
+        [id, mint, new Date(NOW - ageH * 3600000).toISOString(), source],
+      );
+    ins("u1", G20, "user", 100); // a user vetted G20 days ago
+    ins("a1", "AutoOld1111111111111111111111111111111111111", "auto", 2); // counts toward today's cap
+    ins("a2", "AutoOld2111111111111111111111111111111111111", "auto", 30); // older than 24h: does not
+    const out: any = await runScheduled(env, Date.parse("2026-12-15T05:00:00Z"), abstainModel().create);
+    expect(out.auto.allowance).toBe(2);
+    expect(out.auto.vetted.map((v: any) => v.mint)).toEqual([TENEO, TWO]);
+    const capped: any = await runScheduled(env, Date.parse("2026-12-15T06:00:00Z"), abstainModel().create);
+    expect(capped.auto).toMatchObject({ allowance: 0, vetted: [] });
+  });
+
+  it("outside a vet slot only snapshots run; AUTO_VETS_PER_DAY=0 turns vetting off", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    vi.stubGlobal("fetch", cronFetch([]));
+    const { env } = await cronEnv();
+    const off: any = await runScheduled(env, Date.parse("2026-12-15T05:15:00Z"), abstainModel().create);
+    expect(off.auto).toBeUndefined();
+    expect(off.snapshots).toMatchObject({ due: 0 });
+    const { env: env0 } = await cronEnv({ AUTO_VETS_PER_DAY: "0" } as any);
+    const zero: any = await runScheduled(env0, Date.parse("2026-12-15T05:00:00Z"), abstainModel().create);
+    expect(zero.auto).toMatchObject({ allowance: 0, vetted: [] });
+    const { env: nokey } = await cronEnv();
+    expect(((await runScheduled(nokey, Date.parse("2026-12-15T05:00:00Z"))) as any).auto).toMatch(/ANTHROPIC_API_KEY/);
+  });
+});

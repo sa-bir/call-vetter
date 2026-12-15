@@ -23,15 +23,16 @@ export const MCP_TOOLS = [
   },
   {
     name: "list_verdicts",
-    description: "Track record: recent verdicts re-priced with CoinGecko, each scored right/wrong/flat, plus summary hit rate.",
-    inputSchema: { type: "object", properties: { limit: { type: "number" } } },
+    description:
+      "Track record: recent verdicts, each scored right/wrong from the token's CoinGecko price 24 hours after the verdict (pending until then), with the +1h snapshot and the price now for context, plus summary hit rates per decision and the base rate of drops. source filters the agent's own scheduled vets (auto) or users' (user).",
+    inputSchema: { type: "object", properties: { limit: { type: "number" }, source: { type: "string", enum: ["all", "auto", "user"] } } },
   },
 ];
 
 export interface McpHandlers {
   vet(args: any, request: Request): Promise<unknown>;
   getVerdict(id: string): Promise<unknown>;
-  listVerdicts(limit: number): Promise<unknown>;
+  listVerdicts(limit: number, source?: string): Promise<unknown>;
 }
 
 const PROTOCOL = "2025-06-18";
@@ -61,7 +62,7 @@ export async function mcpDispatch(msg: any, h: McpHandlers, request: Request): P
         let out: unknown;
         if (name === "vet_call") out = await h.vet(args, request);
         else if (name === "get_verdict") out = await h.getVerdict(String(args.id || ""));
-        else if (name === "list_verdicts") out = await h.listVerdicts(Number(args.limit || 20));
+        else if (name === "list_verdicts") out = await h.listVerdicts(Number(args.limit || 20), typeof args.source === "string" ? args.source : undefined);
         else return err(-32602, `unknown tool ${name}`);
         return ok({ content: [{ type: "text", text: JSON.stringify(out) }], structuredContent: out });
       } catch (e) {
@@ -106,6 +107,6 @@ export async function handleMcp(request: Request, env: Env, _ctx: ExecutionConte
       if (!r) throw new Error("not found");
       return r;
     },
-    listVerdicts: (limit) => idx.listVerdicts(env, limit),
+    listVerdicts: (limit, source) => idx.listVerdicts(env, limit, idx.parseSourceFilter(source)),
   });
 }

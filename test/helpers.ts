@@ -57,31 +57,3 @@ export function scriptedModel(turns: any[][]) {
 }
 
 export const tu = (id: string, name: string, input: any = {}) => ({ type: "tool_use", id, name, input });
-
-/** Tiny in-memory stand-in for the D1 queries the Worker runs. */
-export function fakeD1() {
-  const verdicts: any[] = [];
-  const rate = new Map<string, { count: number; window_start: number }>();
-  const COLS = ["id", "mint", "symbol", "decision", "confidence", "price_usd", "created_at", "record_json", "hash", "memo", "signature", "explorer_url", "memo_error", "steps_json"];
-  const stmt = (sql: string, args: any[] = []) => ({
-    bind: (...a: any[]) => stmt(sql, a),
-    async first<T>(): Promise<T | null> {
-      if (sql.startsWith("SELECT count")) return (rate.get(args[0]) as any) ?? null;
-      if (sql.includes("WHERE mint = ?"))
-        return (verdicts.filter((v) => v.mint === args[0] && v.created_at > args[1]).sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0] as any) ?? null;
-      if (sql.includes("WHERE id = ?")) return (verdicts.find((v) => v.id === args[0]) as any) ?? null;
-      throw new Error("unexpected first: " + sql);
-    },
-    async all<T>(): Promise<{ results: T[] }> {
-      return { results: [...verdicts].sort((a, b) => (a.created_at < b.created_at ? 1 : -1)).slice(0, args[0]) as T[] };
-    },
-    async run() {
-      if (sql.startsWith("INSERT INTO verdicts")) verdicts.push(Object.fromEntries(COLS.map((c, i) => [c, args[i]])));
-      else if (sql.startsWith("UPDATE rate")) rate.get(args[0])!.count++;
-      else if (sql.startsWith("INSERT OR REPLACE INTO rate")) rate.set(args[0], { count: 1, window_start: args[1] });
-      else throw new Error("unexpected run: " + sql);
-      return {};
-    },
-  });
-  return { db: { prepare: (sql: string) => stmt(sql.trim()) } as any, verdicts };
-}

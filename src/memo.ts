@@ -23,6 +23,8 @@ export interface VerdictRecord {
   model_decision: string;
   model_confidence: number;
   channel: string | null;
+  /** "user" (API, MCP, web) or "auto" (picked by the scheduled job). Absent in records made before it existed. */
+  source?: "user" | "auto";
 }
 
 /** JSON with object keys sorted at every level, so the same record always hashes the same. */

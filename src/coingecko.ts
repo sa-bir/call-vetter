@@ -75,10 +75,10 @@ export class CoinGecko {
     return this.cfg.source;
   }
 
-  /** GET an onchain path such as `/networks/solana/tokens/<mint>`. 404 resolves to null. */
+  /** GET an onchain path such as `/networks/solana/tokens/<mint>`. 404 resolves to null. ttl 0 = no cache. */
   async get(path: string, ttlSeconds = 60): Promise<any | null> {
     const url = this.cfg.base + path;
-    const cached = await this.cache.get(url);
+    const cached = ttlSeconds > 0 ? await this.cache.get(url) : undefined;
     if (cached !== undefined) return cached;
     let res: Response | undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -88,12 +88,12 @@ export class CoinGecko {
     }
     if (!res) throw new CgError(0, "no response");
     if (res.status === 404) {
-      await this.cache.put(url, null, ttlSeconds);
+      if (ttlSeconds > 0) await this.cache.put(url, null, ttlSeconds);
       return null;
     }
     if (!res.ok) throw new CgError(res.status, `CoinGecko ${res.status} for ${path}`);
     const json = await res.json();
-    await this.cache.put(url, json, ttlSeconds);
+    if (ttlSeconds > 0) await this.cache.put(url, json, ttlSeconds);
     return json;
   }
 
@@ -115,12 +115,17 @@ export class CoinGecko {
   trendingPools() {
     return this.get(`/networks/solana/trending_pools?page=1`, 300);
   }
-  newPools() {
-    return this.get(`/networks/solana/new_pools?page=1`, 120);
+  /** Trending over a short window (5m): where pools 10-120 minutes old with real activity show up. */
+  trendingPoolsShort() {
+    return this.get(`/networks/solana/trending_pools?page=1&duration=5m`, 120);
   }
-  /** Up to 30 mints in one call: used by the scorecard to re-price every verdict cheaply. */
-  tokensMulti(mints: string[]) {
-    return this.get(`/networks/solana/tokens/multi/${mints.join(",")}`, 120);
+  /** page 1 is the newest (seconds old on Solana); page 10, the last, is a few minutes old. */
+  newPools(page = 1) {
+    return this.get(`/networks/solana/new_pools?page=${page}`, 120);
+  }
+  /** Up to 30 mints in one call: re-prices verdicts for the scorecard and the +1h/+24h snapshots. */
+  tokensMulti(mints: string[], ttlSeconds = 120) {
+    return this.get(`/networks/solana/tokens/multi/${mints.join(",")}`, ttlSeconds);
   }
 }
 

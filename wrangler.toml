@@ -21,6 +21,16 @@ ANTHROPIC_MODEL = "claude-sonnet-5-5"
 ANTHROPIC_EFFORT = "medium"
 VET_RATE_LIMIT_PER_HOUR = "10"
 VET_DEDUPE_MINUTES = "10"
+# The vetter's own calls (cron): at most this many per vet run and per rolling 24 hours, one
+# vet run every AUTO_VET_EVERY_HOURS UTC hours. AUTO_VETS_PER_DAY = "0" turns them off.
+AUTO_VETS_PER_RUN = "2"
+AUTO_VETS_PER_DAY = "12"
+AUTO_VET_EVERY_HOURS = "4"
+
+# Every 15 minutes: take due +1h/+24h price snapshots; in the first slot of every 4th UTC hour
+# also vet up to AUTO_VETS_PER_RUN new Solana tokens (src/autovet.ts).
+[triggers]
+crons = ["*/15 * * * *"]
 
 [observability]
 enabled = true
