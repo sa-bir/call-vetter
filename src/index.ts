@@ -29,16 +29,22 @@ export interface Env {
 const JSON_HEADERS = { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*" };
 const json = (x: unknown, status = 200) => new Response(JSON.stringify(x), { status, headers: JSON_HEADERS });
 
+// Two layers: an in-isolate map (always works) and the Cache API (shared per colo;
+// a no-op on *.workers.dev, so the map is what saves the Demo rate limit there).
+const isolateCache = memoryCache();
 function workersCache(): JsonCache {
-  if (typeof caches === "undefined") return memoryCache(); // outside Workers (tests)
+  if (typeof caches === "undefined") return isolateCache; // outside Workers (tests)
   const c = (caches as any).default as Cache;
   return {
     async get(k) {
-      const r = await c.match(new Request(k));
+      const hit = await isolateCache.get(k);
+      if (hit !== undefined) return hit;
+      const r = await c.match(new Request(k)).catch(() => undefined);
       return r ? r.json() : undefined;
     },
     async put(k, v, ttl) {
-      await c.put(new Request(k), new Response(JSON.stringify(v), { headers: { "cache-control": `max-age=${ttl}` } }));
+      await isolateCache.put(k, v, ttl);
+      await c.put(new Request(k), new Response(JSON.stringify(v), { headers: { "cache-control": `max-age=${ttl}` } })).catch(() => {});
     },
   };
 }

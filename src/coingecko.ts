@@ -52,6 +52,7 @@ export function memoryCache(): JsonCache {
       return e.v;
     },
     async put(k, v, ttl) {
+      if (m.size > 500) m.clear(); // keep an isolate's memory bounded
       m.set(k, { v, exp: Date.now() + ttl * 1000 });
     },
   };
